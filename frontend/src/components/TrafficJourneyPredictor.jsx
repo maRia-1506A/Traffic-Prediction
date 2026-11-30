@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { ALL_DHAKA_LOCATIONS } from '../utils/journeyPredictor.js';
-import { ALL_ROUTES } from '../utils/dhakaRoutesData.js';
-import { predictJourneyApi, triggerRlImmediateEvaluation } from '../api.js';
+import { predictJourneyApi } from '../api.js';
 import JourneyRouteMap from './JourneyRouteMap.jsx';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -303,136 +302,11 @@ export default function TrafficJourneyPredictor() {
     setSelectedAltIndex('primary');
   };
 
-  // Auto-Testing Reinforcement Loop State
-  const [isAutoLooping, setIsAutoLooping] = useState(false);
-  const [autoLoopCount, setAutoLoopCount] = useState(0);
-  const [autoLoopStats, setAutoLoopStats] = useState({
-    successCount: 0,
-    failCount: 0,
-    lastRoute: '',
-    lastReward: null,
-    lastErrorPct: null,
-    lastStatus: null,
-  });
 
-  const autoLoopRunningRef = useRef(false);
-  const autoLoopTimeoutRef = useRef(null);
-  const autoLoopIndexRef = useRef(0);
 
-  // Clean up timer on unmount
-  useEffect(() => {
-    return () => {
-      autoLoopRunningRef.current = false;
-      if (autoLoopTimeoutRef.current) clearTimeout(autoLoopTimeoutRef.current);
-    };
-  }, []);
 
-  const TIME_VARIANTS = useMemo(() => [
-    '08:30', // Morning Peak Rush
-    '09:45', // High Morning Bottleneck
-    '11:15', // Late Morning Flow
-    '13:30', // Midday Traffic
-    '15:15', // School/Office departure
-    '17:30', // Evening Peak Rush
-    '18:45', // Heavy Evening Peak
-    '20:30', // Night Steady Flow
-    '22:00', // Free-flow Late Night
-  ], []);
 
-  const DATE_OFFSETS = useMemo(() => [0, 1, 2, 3, 4, 5], []);
 
-  const executeNextAutoJourney = useCallback(async () => {
-    if (!autoLoopRunningRef.current) return;
-
-    const routesList = (ALL_ROUTES && ALL_ROUTES.length > 0) ? ALL_ROUTES : [];
-    if (routesList.length === 0) return;
-
-    const idx = autoLoopIndexRef.current % routesList.length;
-    autoLoopIndexRef.current++;
-
-    const chosenRoute = routesList[idx];
-    const parts = (chosenRoute.route_path || '').split('->').map(s => s.trim());
-    const from = parts[0] || 'ECB Chattor';
-    const to = parts[parts.length - 1] || 'Gabtoli';
-
-    // Pick dynamic date
-    const dayOffset = DATE_OFFSETS[idx % DATE_OFFSETS.length];
-    const d = new Date();
-    d.setDate(d.getDate() + dayOffset);
-    const dateStr = d.toISOString().split('T')[0];
-    const dayNameStr = d.toLocaleDateString('en-US', { weekday: 'long' });
-
-    // Pick dynamic time
-    const timeStr = TIME_VARIANTS[idx % TIME_VARIANTS.length];
-
-    // Visibly populate form fields
-    setFromLocation(from);
-    setToLocation(to);
-    setSelectedDate(dateStr);
-    setSelectedTime(timeStr);
-    setQuickTime(timeStr);
-    setFormError('');
-
-    setLoading(true);
-    try {
-      // 1. Run Journey Prediction — automatically saved to PostgreSQL RL table as PENDING
-      const predData = await predictJourneyApi({
-        date: dateStr,
-        day: dayNameStr,
-        time: timeStr,
-        from,
-        to,
-      });
-
-      if (!autoLoopRunningRef.current) return;
-
-      setResult(predData);
-
-      // Extract the exact pending record created in PostgreSQL
-      const pendingInfo = predData?.pending_evaluation || null;
-      const predDuration = predData?.primary_route?.travel_time_min || predData?.travel_time_min || 0;
-      const predLevel = predData?.traffic_prediction || 'Medium';
-
-      setAutoLoopCount(prev => prev + 1);
-      setAutoLoopStats({
-        pendingId: pendingInfo?.id || predData?.rl_pending_id || null,
-        lastRoute: `${chosenRoute.route_id || `R${idx + 1}`}: ${from} → ${to}`,
-        lastDate: dateStr,
-        lastTime: timeStr,
-        lastDay: dayNameStr,
-        lastDuration: predDuration,
-        lastLevel: predLevel,
-        lastTargetTimeStr: pendingInfo?.target_time_str || predData?.rl_target_time || `${dateStr} at ${timeStr} (${dayNameStr})`,
-        lastStatus: 'PENDING',
-        evalDueTime: pendingInfo?.eval_due_time || null,
-      });
-    } catch (err) {
-      console.warn('[Auto-RL] Cycle warning:', err.message);
-    } finally {
-      setLoading(false);
-    }
-
-    // Pause briefly (2.2s) so user sees the route, time, and PENDING ticket, then automatically take the next journey
-    if (autoLoopRunningRef.current) {
-      autoLoopTimeoutRef.current = setTimeout(() => {
-        if (autoLoopRunningRef.current) {
-          executeNextAutoJourney();
-        }
-      }, 2200);
-    }
-  }, [DATE_OFFSETS, TIME_VARIANTS]);
-
-  const toggleAutoLoop = () => {
-    if (isAutoLooping) {
-      autoLoopRunningRef.current = false;
-      setIsAutoLooping(false);
-      if (autoLoopTimeoutRef.current) clearTimeout(autoLoopTimeoutRef.current);
-    } else {
-      autoLoopRunningRef.current = true;
-      setIsAutoLooping(true);
-      executeNextAutoJourney();
-    }
-  };
 
   // Validate + submit
   const handleSubmit = async (e) => {
@@ -774,14 +648,14 @@ export default function TrafficJourneyPredictor() {
             </p>
           )}
 
-          {/* Submit & Auto-Testing Actions */}
-          <div className="mt-6 flex flex-wrap items-center gap-3">
+          {/* Submit Action */}
+          <div className="mt-6">
             <button
               type="submit"
-              disabled={loading || isAutoLooping}
+              disabled={loading}
               className="w-full sm:w-auto px-8 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold text-sm transition flex items-center justify-center gap-2 shadow-sm cursor-pointer"
             >
-              {loading && !isAutoLooping ? (
+              {loading ? (
                 <>
                   <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
@@ -799,71 +673,8 @@ export default function TrafficJourneyPredictor() {
               )}
             </button>
 
-            {/* Continuous Auto-Testing Loop Button for Reinforcement Learning */}
-            <button
-              type="button"
-              onClick={toggleAutoLoop}
-              className={`w-full sm:w-auto px-6 py-3 rounded-xl font-semibold text-sm transition flex items-center justify-center gap-2.5 shadow-sm cursor-pointer border ${
-                isAutoLooping
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 shadow-rose-200'
-                  : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 active:scale-95 shadow-emerald-200'
-              }`}
-              title={
-                isAutoLooping
-                  ? 'Click to stop the automated prediction & reinforcement learning loop'
-                  : 'Automatically cycles through route combinations, generates journey predictions, and compares them with ground truth in Reinforcement Learning until stopped'
-              }
-            >
-              {isAutoLooping ? (
-                <>
-                  <span className="w-2.5 h-2.5 rounded-full bg-white animate-ping"></span>
-                  <span>⏹️ Stop Auto Loop ({autoLoopCount} tested)</span>
-                </>
-              ) : (
-                <>
-                  <span>⚡</span>
-                  <span>Auto-Test Reinforcement (Continuous Loop)</span>
-                </>
-              )}
-            </button>
           </div>
 
-          {/* Active Auto-Testing Banner */}
-          {isAutoLooping && (
-            <div className="mt-4 p-4 bg-gradient-to-r from-amber-50/80 via-indigo-50/70 to-emerald-50/80 border border-amber-300 rounded-2xl text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-              <div className="flex items-center gap-2.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping"></span>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-slate-900">Continuous RL Journey Auto-Testing Active</span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                      ⏳ Queued as PENDING
-                    </span>
-                  </div>
-                  <p className="text-slate-600 mt-0.5">
-                    Journey <strong className="text-indigo-700 font-mono">#{autoLoopCount}</strong> &bull; Auto-generating place-to-place combinations, computing exact travel times, and storing in RL queue for real-life ground data comparison.
-                  </p>
-                </div>
-              </div>
-
-              {autoLoopStats.lastRoute && (
-                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] shrink-0">
-                  <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-800 font-semibold shadow-2xs">
-                    {autoLoopStats.lastRoute}
-                  </span>
-                  <span className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold">
-                    {autoLoopStats.lastTargetTimeStr}
-                  </span>
-                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
-                    {autoLoopStats.lastDuration}m ({autoLoopStats.lastLevel})
-                  </span>
-                  <span className="px-2.5 py-1 rounded-lg font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                    PENDING {autoLoopStats.pendingId ? `(#${autoLoopStats.pendingId})` : ''}
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
         </form>
       </div>
 
