@@ -54,9 +54,9 @@ export default function DhakaBusDirectory() {
   // Search mode: 'route' (Point to Point A -> B) or 'keyword' (Master Catalog)
   const [searchMode, setSearchMode] = useState('route');
 
-  // Route search state
-  const [fromLoc, setFromLoc] = useState('Savar');
-  const [toLoc, setToLoc] = useState('Mirpur 10');
+  // Route search state (starts empty — user picks locations or a corridor)
+  const [fromLoc, setFromLoc] = useState('');
+  const [toLoc, setToLoc] = useState('');
   const [routeResult, setRouteResult] = useState(null);
   const [routeSearching, setRouteSearching] = useState(false);
   const [routeSort, setRouteSort] = useState('RECOMMENDED'); // RECOMMENDED | CHEAPEST | FASTEST | FEWEST_STOPS
@@ -119,11 +119,6 @@ export default function DhakaBusDirectory() {
       setRouteSearching(false);
     }
   };
-
-  // Trigger initial route search for Savar -> Mirpur 10 on mount
-  useEffect(() => {
-    searchBetween('Savar', 'Mirpur 10');
-  }, []);
 
   const handleSearchRoute = (e) => {
     if (e) e.preventDefault();
