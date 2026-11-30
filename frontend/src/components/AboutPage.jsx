@@ -14,7 +14,22 @@ export default function AboutPage() {
           />
         </div>
         <h1 className="text-2xl font-bold text-slate-800">About This Project</h1>
-        <p className="text-sm text-slate-500">TrafficPulse — Dhaka Traffic Prediction</p>
+        <p className="text-sm text-slate-500">TrafficPulse — Dhaka Traffic Prediction &amp; Public Transit Platform</p>
+      </div>
+
+      {/* System Highlights */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {[
+          { label: 'Traffic Observations', value: '212,835+' },
+          { label: 'Dhaka Corridors', value: '98 Routes' },
+          { label: 'Transit Services', value: '41+ Buses & MRT-6' },
+          { label: 'Learning Engine', value: 'Live Q-Learning' },
+        ].map((stat) => (
+          <div key={stat.label} className="bg-white rounded-2xl border border-slate-200 p-4 text-center shadow-2xs">
+            <p className="text-base sm:text-lg font-extrabold text-indigo-700">{stat.value}</p>
+            <p className="text-[11px] font-medium text-slate-500 mt-0.5">{stat.label}</p>
+          </div>
+        ))}
       </div>
 
       {/* Purpose */}
@@ -27,15 +42,14 @@ export default function AboutPage() {
           Project Purpose
         </h2>
         <p className="text-sm text-slate-600 leading-relaxed">
-          Dhaka is one of the most traffic-congested cities in the world.
-          This project aims to predict traffic congestion levels across major Dhaka
-          corridors using historical traffic data, real-time weather conditions, and
-          time-of-day patterns.
+          Dhaka is one of the most traffic-congested cities in the world. TrafficPulse predicts
+          congestion levels across 98 Greater Dhaka corridors using 212,835+ historical telemetry
+          observations, live weather conditions, time-of-day dynamics, and continuous reinforcement learning.
         </p>
         <p className="text-sm text-slate-600 leading-relaxed">
-          Users can input their planned journey details — date, time, origin, and destination —
-          and receive a traffic prediction (Low, Medium, or High). The system also suggests
-          alternative bypass routes when congestion is expected to be severe.
+          Commuters can plan journeys by date, time, origin, and destination to receive congestion
+          forecasts (Low, Medium, or High), curved street-level bypass detours, network-wide analytics,
+          and DTCA-verified public bus and MRT-6 Metro Rail connections.
         </p>
       </section>
 
@@ -46,35 +60,35 @@ export default function AboutPage() {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
               d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
           </svg>
-          Machine Learning Approach
+          AI, Routing &amp; Reinforcement Learning
         </h2>
         <div className="space-y-2 text-sm text-slate-600 leading-relaxed">
           <p>
-            The prediction engine uses a combination of rule-based rush-hour modeling and
-            API-driven real-time data to estimate traffic conditions:
+            The prediction engine combines statistical time-series modeling with live road APIs and
+            an autonomous feedback loop:
           </p>
           <ul className="list-disc pl-5 space-y-1.5">
             <li>
-              <strong>Rush-hour patterns:</strong> Calibrated multipliers for morning peak (8:00–10:30),
-              evening peak (17:00–21:00), midday, and late-night periods, with separate
-              models for weekdays and weekends (Friday/Saturday in Bangladesh).
+              <strong>Bayesian Time-Weighted Baseline:</strong> Streams 212,835+ historical records
+              by corridor, hour, and Bangladesh weekday/weekend (Friday–Saturday) patterns.
             </li>
             <li>
-              <strong>Weather impact:</strong> Real-time weather data from OpenWeatherMap API is used to
-              apply friction penalties — heavy rain increases travel time by up to 55%.
+              <strong>Contextual Q-Learning Engine:</strong> Time-anchored predictions are queued in
+              PostgreSQL (Supabase) and automatically verified against live OSRM &amp; Google Maps
+              ground truth to reward accuracy and tune corridor multipliers.
             </li>
             <li>
-              <strong>Google Maps Routes API:</strong> When available, live route data from Google Maps
-              provides ground-truth travel times, speeds, and delay information.
+              <strong>Weather Impact:</strong> Live OpenWeatherMap telemetry applies speed and delay
+              penalties during rain, haze, or fog.
             </li>
             <li>
-              <strong>OSM road network:</strong> 593 road segments fetched from OpenStreetMap Overpass API
-              provide the underlying road topology for route planning.
+              <strong>OSM &amp; OSRM Street Routing:</strong> Combines local Dhaka OpenStreetMap
+              A* road topology with OSRM live road geometry and Google Routes API v2 for accurate
+              curved paths and bypass detours.
             </li>
             <li>
-              <strong>Alternative routing:</strong> Strategic bypass waypoints (flyovers, expressways,
-              arterial roads) are evaluated using Haversine distance calculations to suggest
-              faster detours when the primary route is congested.
+              <strong>Public Transit &amp; MRT-6:</strong> Stoppage-level matching across 41+ Dhaka
+              bus services with fare matrices, headway times, and Metro Rail express comparisons.
             </li>
           </ul>
         </div>
@@ -91,15 +105,15 @@ export default function AboutPage() {
         </h2>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {[
-            { name: 'React 19', desc: 'Frontend UI' },
-            { name: 'Node.js / Express', desc: 'Backend API' },
-            { name: 'Tailwind CSS', desc: 'Styling' },
-            { name: 'Leaflet', desc: 'Map visualization' },
-            { name: 'OpenStreetMap', desc: 'Road network data' },
-            { name: 'Google Maps API', desc: 'Live routing' },
-            { name: 'OpenWeatherMap', desc: 'Weather data' },
-            { name: 'Python', desc: 'Data collection' },
-            { name: 'Vite', desc: 'Build tooling' },
+            { name: 'React 19 + Vite', desc: 'Frontend UI & build' },
+            { name: 'Node.js / Express', desc: 'Streaming API server' },
+            { name: 'Supabase PostgreSQL', desc: 'RL telemetry & logs' },
+            { name: 'Tailwind CSS', desc: 'Responsive styling' },
+            { name: 'Leaflet + OSRM', desc: 'Live road geometry' },
+            { name: 'OpenStreetMap', desc: 'Dhaka road graph' },
+            { name: 'Google Maps API', desc: 'Live route telemetry' },
+            { name: 'OpenWeatherMap', desc: 'Weather observations' },
+            { name: 'Firebase & Render', desc: 'Cloud hosting & API' },
           ].map(t => (
             <div key={t.name} className="bg-slate-50 rounded-xl px-3 py-2.5 border border-slate-100">
               <p className="text-sm font-medium text-slate-800">{t.name}</p>
@@ -191,13 +205,13 @@ export default function AboutPage() {
       <section className="bg-blue-50 rounded-2xl border border-blue-200 p-6 space-y-2">
         <h2 className="text-base font-semibold text-blue-800">Data Sources</h2>
         <ul className="text-sm text-blue-700 space-y-1 list-disc pl-5">
-          <li>OpenStreetMap Overpass API — Road network geometry (593 segments)</li>
-          <li>Google Maps Routes API v2 — Live routing and travel time estimates</li>
+          <li>OpenStreetMap &amp; OSRM Live Road API — Street geometry and routing across Dhaka</li>
+          <li>Google Maps Routes API v2 — Live traffic duration and ground-truth verification</li>
           <li>OpenWeatherMap API — Real-time weather observations for Dhaka</li>
-          <li>Historical traffic logs — Collected via automated Python scripts</li>
+          <li>DTCA &amp; MRT-6 Transit Registry — 41+ Dhaka bus routes and Metro Rail stops</li>
+          <li>Historical Telemetry Dataset — 212,835+ traffic observations collected via Python</li>
         </ul>
       </section>
     </div>
   );
 }
-
