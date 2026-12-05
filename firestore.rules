@@ -1,0 +1,28 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthorizedDeveloper() {
+      return request.auth != null && (
+        request.auth.token.developer == true ||
+        request.auth.token.admin == true
+      );
+    }
+
+    // Internal developer collections (insights, prediction logs, model metrics, datasets)
+    match /internal/{document=**} {
+      allow read, write: if isAuthorizedDeveloper();
+    }
+
+    match /developers/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid && isAuthorizedDeveloper();
+      allow write: if false;
+    }
+
+    // Default deny for all other Firestore documents
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+

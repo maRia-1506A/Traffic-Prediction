@@ -110,10 +110,10 @@ const haversineKm = (a, b) => {
   return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
 };
 
-const hasStraightJump = (coords, maxGapKm = 0.08) => {
-  // Lowered default threshold: 0.08 km (~80 m) catches angular/jagged backend geometry
-  // that isn't a true "straight line" but is still not following real road curves.
-  if (!Array.isArray(coords) || coords.length < 20) return true;
+const hasStraightJump = (coords, maxGapKm = 0.55) => {
+  // Catch truly coarse straight-line cuts across city blocks (> 550m between vertices
+  // or fewer than 8 points), while allowing legitimate 150-450m highway/flyover segments.
+  if (!Array.isArray(coords) || coords.length < 8) return true;
   for (let i = 1; i < coords.length; i++) {
     if (haversineKm(coords[i - 1], coords[i]) > maxGapKm) return true;
   }
@@ -206,11 +206,10 @@ export default function JourneyRouteMap({
     const origCoords = primaryRoute?.origin_coords || NODE_COORDINATES[fromLocation] || [23.8069, 90.3687];
     const destCoords = primaryRoute?.dest_coords || NODE_COORDINATES[toLocation] || [23.7570, 90.3888];
 
-    // Primary route check — force client OSRM refinement when:
-    // 1. No road coords at all, or fewer than 20 points (waypoint-only response from backend)
-    // 2. Any two consecutive points are more than 80m apart (angular/jagged geometry)
+    // Primary route check — trigger client OSRM refinement only if backend geometry
+    // is missing (< 8 pts) or contains a true straight-line cut (> 550m jump)
     const primCoords = primaryRoute?.road_coords;
-    const primNeedsRefinement = !primCoords || primCoords.length < 20 || hasStraightJump(primCoords, 0.08);
+    const primNeedsRefinement = !primCoords || primCoords.length < 8 || hasStraightJump(primCoords, 0.55);
     if (primNeedsRefinement && !refinedRequestedRef.current.has('primary')) {
       refinedRequestedRef.current.add('primary');
       const cps = (primaryRoute?.checkpoints || []).map(c => c.coords).filter(Boolean);
@@ -229,9 +228,12 @@ export default function JourneyRouteMap({
     resolvedAlts.forEach((alt, idx) => {
       const key = alt.id || `alt-${idx}`;
       const altCoords = alt.road_coords;
-      if ((!altCoords || altCoords.length < 20 || hasStraightJump(altCoords, 0.08)) && !refinedRequestedRef.current.has(key)) {
+      if ((!altCoords || altCoords.length < 8 || hasStraightJump(altCoords, 0.55)) && !refinedRequestedRef.current.has(key)) {
         refinedRequestedRef.current.add(key);
-        const altWps = alt.waypoints || (alt.coords ? [origCoords, alt.coords, destCoords] : [origCoords, destCoords]);
+        const rawWps = alt.waypoints
+          ? alt.waypoints.map(w => (Array.isArray(w) ? w : w?.coords)).filter(Boolean)
+          : (alt.coords ? [origCoords, alt.coords, destCoords] : [origCoords, destCoords]);
+        const altWps = rawWps.length >= 2 ? rawWps : [origCoords, destCoords];
         fetchClientRoadCurve(altWps).then(curve => {
           if (active && curve && curve.length >= 8) {
             setRefinedRoadMap(prev => {
@@ -275,6 +277,7 @@ export default function JourneyRouteMap({
       zoomControl: false,
       attributionControl: true,
       preferCanvas: true,
+      zoomAnimation: false,
     });
 
     // Bottom-right zoom control matching reference screenshot
@@ -306,6 +309,8 @@ export default function JourneyRouteMap({
     mapRef.current = map;
 
     return () => {
+      map.stop();
+      map.off();
       map.remove();
       mapRef.current = null;
     };
@@ -422,12 +427,13 @@ export default function JourneyRouteMap({
       const refined = refinedRoadMap[key];
       const rawPts = (refined && refined.length >= 8)
         ? refined
-        : (alt.road_coords?.length >= 20 && !hasStraightJump(alt.road_coords, 0.08))
+        : (alt.road_coords?.length >= 8 && !hasStraightJump(alt.road_coords, 0.75))
           ? alt.road_coords
-          : (alt.coords ? [origCoords, alt.coords, destCoords] : [origCoords, destCoords]);
+          : (alt.road_coords?.length >= 2)
+            ? alt.road_coords
+            : (alt.coords ? [origCoords, alt.coords, destCoords] : [origCoords, destCoords]);
 
-      // If coordinates still have straight line cuts across blocks before OSRM responds, do not draw straight line
-      if (hasStraightJump(rawPts, 0.08) && !refined) {
+      if (!rawPts || rawPts.length < 2) {
         return;
       }
 
@@ -458,8 +464,8 @@ export default function JourneyRouteMap({
       L.polyline(pts, {
         pane: paneName,
         color: '#ffffff',
-        weight: isSelected ? 11 : 7,
-        opacity: isSelected ? 0.96 : 0.75,
+        weight: isSelected ? 11 : 7.5,
+        opacity: isSelected ? 0.96 : 0.85,
         lineCap: 'round',
         lineJoin: 'round',
         interactive: false,
@@ -469,7 +475,7 @@ export default function JourneyRouteMap({
         pane: paneName,
         color: st.color,
         weight: isSelected ? 7 : 4.5,
-        opacity: isSelected ? 1.0 : 0.72,
+        opacity: isSelected ? 1.0 : 0.88,
         dashArray: isSelected ? null : st.dash,
         lineCap: 'round',
         lineJoin: 'round',
@@ -665,7 +671,7 @@ export default function JourneyRouteMap({
 
       const obsHtml = seg.observed_telemetry
         ? `<div style="margin-top:5px;padding-top:5px;border-top:1px solid #f1f5f9;font-size:11px">
-             <div>CSV Segment Observation (${seg.way_id}):</div>
+             <div>Road Segment Traffic:</div>
              <div><b style="color:${TRAFFIC_COLORS[seg.observed_telemetry.level]}">${seg.observed_telemetry.level}</b> (${seg.observed_telemetry.speed_kmh} km/h · ${seg.observed_telemetry.timestamp})</div>
            </div>`
         : `<div style="margin-top:6px;padding-top:5px;border-top:1px solid #f1f5f9;font-size:10.5px;color:#64748b">

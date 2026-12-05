@@ -723,6 +723,7 @@ export default function OSMTransitMap({ busTransit, fromLocation, toLocation }) 
       zoomControl: false,
       attributionControl: true,
       preferCanvas: true,
+      zoomAnimation: false,
     });
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
@@ -755,6 +756,8 @@ export default function OSMTransitMap({ busTransit, fromLocation, toLocation }) 
 
     return () => {
       ro.disconnect();
+      map.stop();
+      map.off();
       map.remove();
       mapInstanceRef.current = null;
     };

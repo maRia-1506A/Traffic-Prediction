@@ -24,6 +24,7 @@ import { buildOsmRouteGeometry } from './osmRouter.js';
 import { getAllBuses, getBusById, getBusStops, findBusesBetween } from './busService.js';
 import { supabase, checkDatabaseHealth } from './db.js';
 import { getRlStatus, evaluatePendingPredictions, startRlBackgroundWorker, startOsrmContinuousCollector, run10HourTrainingSimulation, trainWithRealLifeData } from './rlEngine.js';
+import { requireDeveloperAuth, logAuthSecurityConfig } from './authMiddleware.js';
 
 // Resilient compression import (safe if module not present)
 let compression = null;
@@ -55,25 +56,36 @@ if (compression) {
   }));
 }
 
-// CORS configuration: allow Firebase Hosting domain and localhost in dev
+// CORS configuration: allow Firebase Hosting domain, same-origin requests, and localhost in dev
 const allowedOrigins = [
   'http://localhost:3000',
   'http://localhost:5000',
+  'http://localhost:5173',
   'http://127.0.0.1:3000',
-  // Replace with your actual Firebase project URL after deploying
+  'http://127.0.0.1:5000',
   'https://trafficpulse-dhaka.web.app',
   'https://trafficpulse-dhaka.firebaseapp.com',
+  'https://traffic-prediction-q1yl.onrender.com',
 ];
-app.use(cors({
-  origin: (origin, callback) => {
-    // Allow requests with no origin (Render health checks, curl) or matching origins
-    if (!origin || allowedOrigins.some(o => origin.startsWith(o))) {
-      callback(null, true);
-    } else {
-      callback(null, true); // Keep permissive; tighten after confirming Firebase URL
-    }
-  },
-  credentials: true,
+app.use(cors((req, callback) => {
+  const origin = req.header('Origin');
+  const host = req.get('host');
+  const selfOrigin = host ? `${req.protocol}://${host}` : '';
+  const isAllowed =
+    !origin ||
+    (selfOrigin && origin === selfOrigin) ||
+    allowedOrigins.some(o => origin.startsWith(o));
+
+  if (isAllowed) {
+    callback(null, {
+      origin: true,
+      credentials: true,
+      allowedHeaders: ['Content-Type', 'Authorization', 'Cache-Control', 'Pragma'],
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    });
+  } else {
+    callback(new Error(`Origin ${origin} not allowed by CORS`));
+  }
 }));
 app.use(express.json({ limit: '1mb' }));
 
@@ -95,8 +107,8 @@ app.use((req, res, next) => {
 
 // API Routes
 
-// 1. Overview Dashboard Stats
-app.get('/api/stats', (req, res) => {
+// 1. Overview Dashboard Stats (Developer Protected)
+app.get('/api/stats', requireDeveloperAuth, (req, res) => {
   try {
     const stats = getDashboardStats();
     res.setHeader('Cache-Control', 'public, max-age=15');
@@ -170,8 +182,8 @@ app.get('/api/waypoints', (req, res) => {
 });
 
 // 5. Historical Dataset Explorer with Pagination & Filters
-// 5. Historical CSV Telemetry Logs (bounded streaming slice; zero OOM)
-app.get('/api/history', (req, res) => {
+// 5. Historical CSV Telemetry Logs (bounded streaming slice; zero OOM) (Developer Protected)
+app.get('/api/history', requireDeveloperAuth, (req, res) => {
   try {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.setHeader('Pragma', 'no-cache');
@@ -206,8 +218,8 @@ app.get('/api/history', (req, res) => {
   }
 });
 
-// 5b. Pre-Aggregated Traffic Insights Summary across ALL 212k+ CSV records (~15 KB payload)
-app.get('/api/insights', (req, res) => {
+// 5b. Pre-Aggregated Traffic Insights Summary across ALL 212k+ CSV records (Developer Protected)
+app.get('/api/insights', requireDeveloperAuth, (req, res) => {
   try {
     res.setHeader('Cache-Control', 'public, max-age=15');
     const summary = getTrafficInsightsSummary();
@@ -225,8 +237,8 @@ app.get('/api/insights', (req, res) => {
   }
 });
 
-// 5.0 List Available Historical CSV Datasets & Archives
-app.get('/api/archives', (req, res) => {
+// 5.0 List Available Historical CSV Datasets & Archives (Developer Protected)
+app.get('/api/archives', requireDeveloperAuth, (req, res) => {
   try {
     const dataDir = path.resolve(__dirname, '../data');
     const files = fs.readdirSync(dataDir).filter(f => f.endsWith('.csv'));
@@ -245,8 +257,8 @@ app.get('/api/archives', (req, res) => {
   }
 });
 
-// 5.1 Route Analytics: all 98 corridors ranked from most data to least
-app.get('/api/analytics/routes', (req, res) => {
+// 5.1 Route Analytics: all 98 corridors ranked from most data to least (Developer Protected)
+app.get('/api/analytics/routes', requireDeveloperAuth, (req, res) => {
   try {
     const { routes, totalRecords } = getRouteAnalyticsSummary();
     res.json({
@@ -331,8 +343,87 @@ app.post('/api/predict-journey', async (req, res) => {
   }
 });
 
-// 7b1. PostgreSQL Database Health & Overview
-app.get('/api/database/status', async (req, res) => {
+// 7b0. Developer Portal Session Verification & Admin Endpoints (Developer Protected)
+app.get('/api/dev/verify', requireDeveloperAuth, (req, res) => {
+  res.json({
+    success: true,
+    authorized: true,
+    developer: req.developer,
+  });
+});
+
+app.get('/api/dev/prediction-logs', requireDeveloperAuth, async (req, res) => {
+  try {
+    const limit = Math.max(10, Math.min(200, parseInt(req.query.limit, 10) || 50));
+    if (!supabase) {
+      return res.json({
+        success: true,
+        databaseConnected: false,
+        journeyLogs: [],
+        evaluationLogs: [],
+        message: 'Supabase not connected; no persisted logs available.',
+      });
+    }
+
+    const [journeyRes, evalRes] = await Promise.all([
+      supabase
+        .from('journey_predictions_log')
+        .select('*')
+        .order('id', { ascending: false })
+        .limit(limit),
+      supabase
+        .from('rl_prediction_evaluations')
+        .select('id, from_location, to_location, corridor_key, hour_bucket, day_type, weather, predicted_time_min, predicted_speed_kmh, predicted_level, actual_time_min, actual_speed_kmh, actual_level, error_pct, reward, status, eval_due_time, evaluated_at, created_at')
+        .order('id', { ascending: false })
+        .limit(limit),
+    ]);
+
+    res.json({
+      success: true,
+      databaseConnected: true,
+      journeyLogs: journeyRes.data || [],
+      evaluationLogs: evalRes.data || [],
+      errors: {
+        journey: journeyRes.error?.message || null,
+        evaluation: evalRes.error?.message || null,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/dev/model-evaluation', requireDeveloperAuth, async (req, res) => {
+  try {
+    const [rlStatus, dbHealth] = await Promise.all([
+      getRlStatus(),
+      checkDatabaseHealth(),
+    ]);
+    const insights = getTrafficInsightsSummary();
+    const engines = getEngineStatusService();
+    res.json({
+      success: true,
+      data: {
+        rl: rlStatus,
+        database: dbHealth,
+        engines,
+        datasetSummary: insights
+          ? {
+              totalRecords: insights.total,
+              avgSpeedKmh: insights.avgSpeed,
+              dateRange: insights.dateRange,
+              levelDistribution: insights.levelCounts,
+            }
+          : null,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 7b1. PostgreSQL Database Health & Overview (Developer Protected)
+app.get('/api/database/status', requireDeveloperAuth, async (req, res) => {
   try {
     const health = await checkDatabaseHealth();
     res.json({ success: true, data: health });
@@ -341,8 +432,8 @@ app.get('/api/database/status', async (req, res) => {
   }
 });
 
-// 7b2. Reinforcement Learning Engine Status & Verification Metrics
-app.get('/api/rl/status', async (req, res) => {
+// 7b2. Reinforcement Learning Engine Status & Verification Metrics (Developer Protected)
+app.get('/api/rl/status', requireDeveloperAuth, async (req, res) => {
   try {
     const status = await getRlStatus();
     res.json({ success: true, data: status });
@@ -351,8 +442,8 @@ app.get('/api/rl/status', async (req, res) => {
   }
 });
 
-// 7b3. Trigger Immediate Ground-Truth Evaluation against Google Maps Live API
-app.post('/api/rl/evaluate-now', async (req, res) => {
+// 7b3. Trigger Immediate Ground-Truth Evaluation against Google Maps Live API (Developer Protected)
+app.post('/api/rl/evaluate-now', requireDeveloperAuth, async (req, res) => {
   try {
     const { limit = 5, currentPrediction = null } = req.body || {};
     const result = await evaluatePendingPredictions({ currentPrediction, limit, forceImmediate: true });
@@ -362,8 +453,8 @@ app.post('/api/rl/evaluate-now', async (req, res) => {
   }
 });
 
-// 7b4. 10-Hour Continuous Multi-Route Reinforcement Training Simulation
-app.post('/api/rl/simulate-10h', async (req, res) => {
+// 7b4. 10-Hour Continuous Multi-Route Reinforcement Training Simulation (Developer Protected)
+app.post('/api/rl/simulate-10h', requireDeveloperAuth, async (req, res) => {
   try {
     const { corridorsCount = 5, startHour = 8, hoursCount = 10 } = req.body || {};
     const result = await run10HourTrainingSimulation({ corridorsCount, startHour, hoursCount });
@@ -373,8 +464,8 @@ app.post('/api/rl/simulate-10h', async (req, res) => {
   }
 });
 
-// 7b5. Real-Life Data Reinforcement Training & Stress Testing (500 - 2,000+ episodes)
-app.post('/api/rl/train-real-life', async (req, res) => {
+// 7b5. Real-Life Data Reinforcement Training & Stress Testing (Developer Protected)
+app.post('/api/rl/train-real-life', requireDeveloperAuth, async (req, res) => {
   try {
     const { episodes = 1000, corridor = null } = req.body || {};
     const count = Math.max(10, Math.min(5000, parseInt(episodes, 10) || 1000));
@@ -566,8 +657,8 @@ app.get('/api/weather', async (req, res) => {
   }
 });
 
-// 7d. Engine Telemetry & API Key Status
-app.get('/api/engine-status', (req, res) => {
+// 7d. Engine Telemetry & API Key Status (Developer Protected)
+app.get('/api/engine-status', requireDeveloperAuth, (req, res) => {
   try {
     const status = getEngineStatusService();
     res.json({ success: true, data: status });
@@ -576,8 +667,8 @@ app.get('/api/engine-status', (req, res) => {
   }
 });
 
-// 8. OpenStreetMap Road Network GeoJSON Summary
-app.get('/api/roads/summary', (req, res) => {
+// 8. OpenStreetMap Road Network GeoJSON Summary (Developer Protected)
+app.get('/api/roads/summary', requireDeveloperAuth, (req, res) => {
   try {
     const summary = getGeoJsonRoadSummary();
     res.setHeader('Cache-Control', 'public, max-age=300');
@@ -644,8 +735,8 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// 10. Server Performance & Telemetry Diagnostics
-app.get('/api/server-info', (req, res) => {
+// 10. Server Performance & Telemetry Diagnostics (Developer Protected)
+app.get('/api/server-info', requireDeveloperAuth, (req, res) => {
   const mem = process.memoryUsage();
   res.json({
     success: true,
@@ -709,6 +800,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`🚀 Dhaka Traffic Node.js API Server running on http://127.0.0.1:${PORT} and http://localhost:${PORT}`);
+  logAuthSecurityConfig();
   // Start continuous reinforcement learning evaluation worker
   startRlBackgroundWorker(3 * 60 * 1000);
   // Start OSRM continuous road data collector (autonomous, every 5 minutes)

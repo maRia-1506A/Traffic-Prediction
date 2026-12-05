@@ -1,0 +1,27 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAuthorizedDeveloper() {
+      return request.auth != null && (
+        request.auth.token.developer == true ||
+        request.auth.token.admin == true
+      );
+    }
+
+    // Only authorized developers can read/write stored datasets or model artifacts
+    match /datasets/{allPaths=**} {
+      allow read, write: if isAuthorizedDeveloper();
+    }
+
+    match /models/{allPaths=**} {
+      allow read, write: if isAuthorizedDeveloper();
+    }
+
+    // Default deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
+
