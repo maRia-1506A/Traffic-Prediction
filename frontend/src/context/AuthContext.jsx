@@ -1,13 +1,21 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import {
   onAuthStateChanged,
-  signInWithEmailAndPassword,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
 } from 'firebase/auth';
-import { auth, firebaseConfigured } from '../firebase.js';
+import { auth, githubProvider, firebaseConfigured } from '../firebase.js';
 import { verifyDeveloperAccess } from '../api.js';
 
 const AuthContext = createContext(null);
+
+function isGithubSessionUser(firebaseUser) {
+  if (!firebaseUser) return false;
+  const providers = firebaseUser.providerData || [];
+  return providers.some((p) => p?.providerId === 'github.com');
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -22,7 +30,19 @@ export function AuthProvider({ children }) {
       setDeveloperProfile(null);
       setIsAuthorizedDeveloper(false);
       setLoading(false);
-      return false;
+      return { ok: false, message: null };
+    }
+
+    // Enforce GitHub-only sign-in on client before even calling backend
+    if (!isGithubSessionUser(firebaseUser)) {
+      if (auth) await signOut(auth).catch(() => {});
+      const message = 'GitHub authentication is required. Non-GitHub sessions are not permitted.';
+      setUser(null);
+      setDeveloperProfile(null);
+      setIsAuthorizedDeveloper(false);
+      setAuthError(message);
+      setLoading(false);
+      return { ok: false, message };
     }
 
     try {
@@ -31,29 +51,36 @@ export function AuthProvider({ children }) {
 
       if (verification && verification.authorized) {
         setUser(firebaseUser);
-        setDeveloperProfile(verification.developer || { email: firebaseUser.email });
+        setDeveloperProfile(
+          verification.developer || {
+            email: firebaseUser.email,
+            name: firebaseUser.displayName,
+          }
+        );
         setIsAuthorizedDeveloper(true);
         setAuthError(null);
         setLoading(false);
-        return true;
+        return { ok: true, message: null };
       }
 
-      // Authenticated in Firebase, but NOT authorized as a developer on the server
+      // Authenticated with GitHub in Firebase, but NOT an authorized developer on the server
       if (auth) await signOut(auth);
+      const message = 'Access denied: this GitHub account is not authorized for the Developer Portal.';
       setUser(null);
       setDeveloperProfile(null);
       setIsAuthorizedDeveloper(false);
-      setAuthError('Access denied: this account is not authorized for the Developer Portal.');
+      setAuthError(message);
       setLoading(false);
-      return false;
+      return { ok: false, message };
     } catch (err) {
       if (auth) await signOut(auth).catch(() => {});
+      const message = err.message || 'Developer authorization failed.';
       setUser(null);
       setDeveloperProfile(null);
       setIsAuthorizedDeveloper(false);
-      setAuthError(err.message || 'Developer authorization failed.');
+      setAuthError(message);
       setLoading(false);
-      return false;
+      return { ok: false, message };
     }
   }, []);
 
@@ -63,6 +90,13 @@ export function AuthProvider({ children }) {
       return;
     }
 
+    // Surface any redirect login error if popup fell back to redirect
+    getRedirectResult(auth).catch((err) => {
+      if (err?.code && err.code !== 'auth/null-user') {
+        setAuthError(err.message || 'GitHub sign-in failed.');
+      }
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setLoading(true);
       await verifyCurrentUser(firebaseUser);
@@ -71,20 +105,28 @@ export function AuthProvider({ children }) {
     return () => unsubscribe();
   }, [verifyCurrentUser]);
 
-  const loginDeveloper = useCallback(async (email, password) => {
-    if (!firebaseConfigured || !auth) {
+  const loginWithGithub = useCallback(async () => {
+    if (!firebaseConfigured || !auth || !githubProvider) {
       throw new Error(
         'Firebase Authentication is not yet configured in frontend environment variables (VITE_FIREBASE_*).'
       );
     }
 
     setAuthError(null);
-    const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
-    const ok = await verifyCurrentUser(credential.user);
-    if (!ok) {
-      throw new Error('Access denied: your account is not authorized for the Developer Portal.');
+    try {
+      const credential = await signInWithPopup(auth, githubProvider);
+      const result = await verifyCurrentUser(credential.user);
+      if (!result.ok) {
+        throw new Error(result.message || 'Access denied: your GitHub account is not authorized for the Developer Portal.');
+      }
+      return credential.user;
+    } catch (err) {
+      if (err?.code === 'auth/popup-blocked') {
+        await signInWithRedirect(auth, githubProvider);
+        return null;
+      }
+      throw err;
     }
-    return credential.user;
   }, [verifyCurrentUser]);
 
   const logoutDeveloper = useCallback(async () => {
@@ -104,7 +146,7 @@ export function AuthProvider({ children }) {
     loading,
     authError,
     firebaseConfigured,
-    loginDeveloper,
+    loginWithGithub,
     logoutDeveloper,
   };
 
