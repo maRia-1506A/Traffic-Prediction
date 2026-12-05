@@ -615,9 +615,7 @@ export default function TrafficInsights() {
       }
     } catch (e) {
       console.warn('History load error:', e);
-      if (isInitial && !cachedHistoryData) {
-        setError('Could not load historical data. Make sure the backend server is running.');
-      }
+      setError(e?.message || 'Could not load historical data. Make sure you are signed in and the backend server is running.');
     } finally {
       setLoading(false);
       setIsSyncing(false);

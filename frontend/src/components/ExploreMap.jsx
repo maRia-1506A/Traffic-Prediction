@@ -182,6 +182,10 @@ export default function ExploreMap() {
   const [measurePoints, setMeasurePoints]         = useState([]);
   const [measureResult, setMeasureResult]         = useState(null);
   const [isCalculatingMeasure, setIsCalculatingMeasure] = useState(false);
+  const measurePointsRef = useRef([]);
+  useEffect(() => {
+    measurePointsRef.current = measurePoints;
+  }, [measurePoints]);
 
   // ── Load & Merge OSM Geometry with Telemetry Data ──────────────────────────
   const loadData = async (isInitial = false) => {
@@ -350,6 +354,7 @@ export default function ExploreMap() {
       minZoom: 10,
       maxZoom: 18,
       zoomControl: false,
+      zoomAnimation: false,
     });
 
     // Dedicated custom panes to keep layers visually layered
@@ -361,26 +366,6 @@ export default function ExploreMap() {
     map.createPane('waypointPane').style.zIndex = 485;
     map.createPane('measurePane').style.zIndex = 500;
     map.createPane('markerPane').style.zIndex = 520;
-
-    // Add base tile layer (100% Free with zero API key required)
-    const attachTileLayer = (prov) => {
-      let fellBack = false;
-      const layer = L.tileLayer(prov.url, {
-        maxZoom: prov.maxZoom,
-        subdomains: prov.subdomains || 'abc',
-        attribution: prov.attribution,
-      });
-      layer.on('tileerror', () => {
-        if (!fellBack && prov.fallbackUrl) {
-          fellBack = true;
-          layer.setUrl(prov.fallbackUrl);
-        }
-      });
-      return layer.addTo(map);
-    };
-
-    const provider = TILE_PROVIDERS[tileKey] || TILE_PROVIDERS.osm;
-    tileLayerRef.current = attachTileLayer(provider);
 
     // Zoom control in bottom right
     L.control.zoom({ position: 'bottomright' }).addTo(map);
@@ -395,13 +380,22 @@ export default function ExploreMap() {
     mapRef.current             = map;
 
     const timer = setTimeout(() => {
-      map.invalidateSize();
+      mapRef.current?.invalidateSize();
     }, 200);
 
     return () => {
       clearTimeout(timer);
+      map.stop();
+      map.off();
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
+      corridorLayerRef.current = null;
+      bypassLayerRef.current = null;
+      waypointLayerRef.current = null;
+      bottleneckLayerRef.current = null;
+      selectionLayerRef.current = null;
+      measureLayerRef.current = null;
     };
   }, []);
 
@@ -697,16 +691,19 @@ export default function ExploreMap() {
 
     if (!isMeasuring) {
       ml.clearLayers();
-      setMeasurePoints([]);
-      setMeasureResult(null);
-      setIsCalculatingMeasure(false);
+      measurePointsRef.current = [];
+      setMeasurePoints((prev) => (prev.length === 0 ? prev : []));
+      setMeasureResult((prev) => (prev === null ? prev : null));
+      setIsCalculatingMeasure((prev) => (prev === false ? prev : false));
       return;
     }
 
+    let active = true;
     const handleClick = async (e) => {
+      const currentPts = measurePointsRef.current;
       const newPt = [e.latlng.lat, e.latlng.lng];
 
-      if (measurePoints.length === 0 || measurePoints.length >= 2) {
+      if (currentPts.length === 0 || currentPts.length >= 2) {
         // Start fresh: place Point A
         ml.clearLayers();
         setMeasureResult(null);
@@ -722,12 +719,16 @@ export default function ExploreMap() {
         markerA.bindTooltip("<b>Point A</b>", { permanent: true, direction: 'top', offset: [0, -10] });
         markerA.addTo(ml);
 
-        setMeasurePoints([newPt]);
-      } else if (measurePoints.length === 1) {
+        const nextPts = [newPt];
+        measurePointsRef.current = nextPts;
+        setMeasurePoints(nextPts);
+      } else if (currentPts.length === 1) {
         // Point B clicked: measure exact road route
-        const p1 = measurePoints[0];
+        const p1 = currentPts[0];
         const p2 = newPt;
-        setMeasurePoints([p1, p2]);
+        const nextPts = [p1, p2];
+        measurePointsRef.current = nextPts;
+        setMeasurePoints(nextPts);
 
         const markerB = L.circleMarker(p2, {
           radius: 7,
@@ -753,6 +754,7 @@ export default function ExploreMap() {
         setIsCalculatingMeasure(true);
         try {
           const result = await measureExactRoadRoute(p1, p2);
+          if (!active) return;
           ml.removeLayer(tempLine);
 
           if (result && result.coordinates && result.coordinates.length >= 2) {
@@ -806,16 +808,17 @@ export default function ExploreMap() {
         } catch (err) {
           console.warn('Measurement error:', err);
         } finally {
-          setIsCalculatingMeasure(false);
+          if (active) setIsCalculatingMeasure(false);
         }
       }
     };
 
     map.on('click', handleClick);
     return () => {
+      active = false;
       map.off('click', handleClick);
     };
-  }, [isMeasuring, measurePoints]);
+  }, [isMeasuring]);
 
   // ── Helper Actions ─────────────────────────────────────────────────────────
   const handleResetView = () => {
@@ -1207,8 +1210,8 @@ export default function ExploreMap() {
         {loading && (
           <div className="absolute inset-0 z-[1000] bg-white/80 backdrop-blur-[2px] flex flex-col items-center justify-center">
             <div className="w-9 h-9 border-3 border-blue-200 border-t-blue-600 rounded-full animate-spin"></div>
-            <p className="text-xs font-bold text-slate-700 mt-3">Routing curved OSM road geometries...</p>
-            <p className="text-[11px] text-slate-400 mt-1">Calibrating Bayesian telemetry for Dhaka corridors</p>
+            <p className="text-xs font-bold text-slate-700 mt-3">Loading Dhaka street network...</p>
+            <p className="text-[11px] text-slate-400 mt-1">Fetching live traffic conditions for Dhaka corridors</p>
           </div>
         )}
 

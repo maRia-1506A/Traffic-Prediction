@@ -6,17 +6,18 @@ const DEFAULT_SUPABASE_URL = 'https://uqmenjjgdmvicagrxjop.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVxbWVuampnZG12aWNhZ3J4am9wIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUxMTEyNjYsImV4cCI6MjExMDY4NzI2Nn0.OGBblgkdY0EgsBorWHp6lsxBLFxqwaYaiHGxjuS_rro';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL;
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
 
 export let supabase = null;
 
-if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+if (SUPABASE_URL && SUPABASE_KEY) {
   try {
     const { createClient } = await import('@supabase/supabase-js');
-    supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
       auth: { persistSession: false },
     });
-    console.log('[Database] PostgreSQL (Supabase) client initialized successfully.');
+    const mode = process.env.SUPABASE_SERVICE_ROLE_KEY ? 'service_role' : 'anon';
+    console.log(`[Database] PostgreSQL (Supabase) client initialized successfully (${mode} mode).`);
   } catch (err) {
     console.warn('[Database] Supabase client initialization skipped (' + err.message + '). Operating in local file mode.');
   }
