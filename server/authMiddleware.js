@@ -15,8 +15,10 @@ const GOOGLE_CERTS_URL =
 let cachedCerts = null;
 let certsExpiresAt = 0;
 
-// Optional firebase-admin verifier (used automatically if service account credentials exist in env)
+// Firebase Admin SDK verifier (uses service account revocation check if configured,
+// or projectId verification via Google's Firebase Admin SDK public keys otherwise)
 let firebaseAdminAuth = null;
+let hasServiceAccountCreds = false;
 let adminInitAttempted = false;
 
 async function getFirebaseAdminAuth() {
@@ -29,39 +31,53 @@ async function getFirebaseAdminAuth() {
     const privateKey = process.env.FIREBASE_PRIVATE_KEY;
     const appCredsPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
 
-    if (!svcJson && !(clientEmail && privateKey) && !appCredsPath) {
-      return null;
-    }
+    const { initializeApp, getApps, cert, applicationDefault } = await import('firebase-admin/app');
+    const { getAuth } = await import('firebase-admin/auth');
 
-    const adminMod = await import('firebase-admin');
-    const admin = adminMod.default || adminMod;
-
-    if (!admin.apps || admin.apps.length === 0) {
+    let app = getApps().find((a) => a.name === 'trafficpulse-admin');
+    if (!app) {
       if (svcJson) {
         const parsed = JSON.parse(svcJson);
-        admin.initializeApp({
-          credential: admin.credential.cert(parsed),
-          projectId: parsed.project_id || FIREBASE_PROJECT_ID,
-        });
+        hasServiceAccountCreds = true;
+        app = initializeApp(
+          {
+            credential: cert(parsed),
+            projectId: parsed.project_id || FIREBASE_PROJECT_ID,
+          },
+          'trafficpulse-admin'
+        );
       } else if (clientEmail && privateKey) {
-        admin.initializeApp({
-          credential: admin.credential.cert({
+        hasServiceAccountCreds = true;
+        app = initializeApp(
+          {
+            credential: cert({
+              projectId: FIREBASE_PROJECT_ID,
+              clientEmail,
+              privateKey: privateKey.replace(/\\n/g, '\n'),
+            }),
             projectId: FIREBASE_PROJECT_ID,
-            clientEmail,
-            privateKey: privateKey.replace(/\\n/g, '\n'),
-          }),
-          projectId: FIREBASE_PROJECT_ID,
-        });
+          },
+          'trafficpulse-admin'
+        );
+      } else if (appCredsPath) {
+        hasServiceAccountCreds = true;
+        app = initializeApp(
+          {
+            credential: applicationDefault(),
+            projectId: FIREBASE_PROJECT_ID,
+          },
+          'trafficpulse-admin'
+        );
       } else {
-        admin.initializeApp({
-          credential: admin.credential.applicationDefault(),
-          projectId: FIREBASE_PROJECT_ID,
-        });
+        hasServiceAccountCreds = false;
+        app = initializeApp({ projectId: FIREBASE_PROJECT_ID }, 'trafficpulse-admin');
       }
     }
 
-    firebaseAdminAuth = admin.auth();
-    console.log('[Auth] Firebase Admin SDK initialized for server-side ID token verification.');
+    firebaseAdminAuth = getAuth(app);
+    console.log(
+      `[Auth] Firebase Admin SDK initialized (${hasServiceAccountCreds ? 'service-account + revocation checks' : `projectId "${FIREBASE_PROJECT_ID}"`}).`
+    );
     return firebaseAdminAuth;
   } catch (err) {
     console.warn('[Auth] Firebase Admin SDK unavailable, using Google X.509 JWKS verification:', err.message);
@@ -105,10 +121,10 @@ export async function verifyFirebaseIdToken(idToken) {
     throw new Error('Missing Firebase ID token');
   }
 
-  // Prefer official firebase-admin verification (includes revocation check) when service account exists
+  // Verify using official Firebase Admin SDK (includes revocation check when service account exists)
   const adminAuth = await getFirebaseAdminAuth();
   if (adminAuth) {
-    return await adminAuth.verifyIdToken(idToken, true);
+    return await adminAuth.verifyIdToken(idToken, hasServiceAccountCreds);
   }
 
   const parts = idToken.split('.');
@@ -181,6 +197,12 @@ function verifyPayloadAndSignature(headerB64, payloadB64, sigB64, pem, payload) 
   };
 }
 
+const DEFAULT_AUTHORIZED_GITHUB_IDS = [
+  '196158402', // maRia-1506A
+  '196315326', // mubin25s
+  '249620355', // Rakib255004
+];
+
 function getAuthorizedEmailSet() {
   const raw = process.env.AUTHORIZED_DEVELOPER_EMAILS || '';
   return new Set(
@@ -191,8 +213,27 @@ function getAuthorizedEmailSet() {
   );
 }
 
+function getAuthorizedGithubIdSet() {
+  if (process.env.AUTHORIZED_GITHUB_IDS === undefined) {
+    return new Set(DEFAULT_AUTHORIZED_GITHUB_IDS);
+  }
+  const raw = process.env.AUTHORIZED_GITHUB_IDS;
+  return new Set(
+    raw
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean)
+  );
+}
+
 export function isAuthorizedDeveloperClaims(decodedToken) {
   if (!decodedToken) return false;
+
+  // Enforce GitHub-only authentication provider
+  const signInProvider = decodedToken.firebase?.sign_in_provider;
+  if (signInProvider !== 'github.com') {
+    return false;
+  }
 
   // 1. Explicit Firebase Custom Claims (set via Firebase Admin SDK)
   if (
@@ -204,10 +245,17 @@ export function isAuthorizedDeveloperClaims(decodedToken) {
     return true;
   }
 
-  // 2. Explicit Server-Side Email Allowlist (from .env / Render environment)
+  // 2. Explicit Server-Side GitHub Numeric User ID Allowlist
+  const githubIds = decodedToken.firebase?.identities?.['github.com'] || [];
+  const allowedGithubIds = getAuthorizedGithubIdSet();
+  if (githubIds.some((id) => allowedGithubIds.has(String(id).trim()))) {
+    return true;
+  }
+
+  // 3. Explicit Server-Side Verified Email Allowlist (from .env / Render environment)
   const allowlist = getAuthorizedEmailSet();
   const email = (decodedToken.email || '').trim().toLowerCase();
-  if (email && allowlist.has(email)) {
+  if (email && decodedToken.email_verified === true && allowlist.has(email)) {
     return true;
   }
 
@@ -239,9 +287,34 @@ export async function requireDeveloperAuth(req, res, next) {
     const decoded = await verifyFirebaseIdToken(token);
 
     if (!isAuthorizedDeveloperClaims(decoded)) {
+      const signInProvider = decoded.firebase?.sign_in_provider || 'unknown';
+      const githubId = decoded.firebase?.identities?.['github.com']?.[0] || null;
+
+      if (signInProvider !== 'github.com') {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: GitHub sign-in is required for the Developer Portal.',
+        });
+      }
+
+      const allowlist = getAuthorizedEmailSet();
+      const email = (decoded.email || '').trim().toLowerCase();
+      if (email && allowlist.has(email) && decoded.email_verified !== true) {
+        console.warn(
+          `[Auth] GitHub user ${githubId || 'unknown'} (${email}) rejected: Firebase token email_verified=${decoded.email_verified}. Add "${githubId}" to AUTHORIZED_GITHUB_IDS if using multiple-accounts-per-email.`
+        );
+        return res.status(403).json({
+          success: false,
+          error: `Forbidden: Your GitHub email is not marked verified in the Firebase token. Add GitHub ID "${githubId || 'unknown'}" to AUTHORIZED_GITHUB_IDS on the server or verify your primary GitHub email.`,
+        });
+      }
+
+      console.warn(
+        `[Auth] Rejected unauthorized GitHub account (GitHub ID: ${githubId || 'unknown'}, email: ${email || 'none'}).`
+      );
       return res.status(403).json({
         success: false,
-        error: 'Forbidden: Your account is not authorized for the Developer Portal.',
+        error: `Forbidden: Your GitHub account (ID: ${githubId || 'unknown'}) is not authorized for the Developer Portal.`,
       });
     }
 
@@ -249,6 +322,8 @@ export async function requireDeveloperAuth(req, res, next) {
       uid: decoded.uid || decoded.sub,
       email: decoded.email || null,
       name: decoded.name || null,
+      github_id: decoded.firebase?.identities?.['github.com']?.[0] || null,
+      provider: decoded.firebase?.sign_in_provider || null,
       email_verified: Boolean(decoded.email_verified),
       role: decoded.admin ? 'admin' : 'developer',
     };
@@ -264,13 +339,14 @@ export async function requireDeveloperAuth(req, res, next) {
 
 export function logAuthSecurityConfig() {
   const allowlist = getAuthorizedEmailSet();
-  if (allowlist.size === 0 && !process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+  const githubAllowlist = getAuthorizedGithubIdSet();
+  if (allowlist.size === 0 && githubAllowlist.size === 0 && !process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
     console.warn(
-      '[Auth] WARNING: AUTHORIZED_DEVELOPER_EMAILS is not set in environment. Developer Portal APIs will fail closed (403) unless Firebase custom claims (developer: true) are present.'
+      '[Auth] WARNING: AUTHORIZED_DEVELOPER_EMAILS / AUTHORIZED_GITHUB_IDS not set. GitHub Developer Portal APIs will fail closed (403) unless Firebase custom claims (developer: true) are present.'
     );
   } else {
     console.log(
-      `[Auth] Developer authorization active for Firebase project "${FIREBASE_PROJECT_ID}" (${allowlist.size} allowlisted email(s)).`
+      `[Auth] GitHub-only developer authorization active for "${FIREBASE_PROJECT_ID}" (${allowlist.size} email(s), ${githubAllowlist.size} GitHub ID(s)).`
     );
   }
 }

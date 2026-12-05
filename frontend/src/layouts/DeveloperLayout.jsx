@@ -52,6 +52,8 @@ export default function DeveloperLayout() {
   };
 
   const devEmail = developerProfile?.email || user?.email || 'Authorized Developer';
+  const devName = developerProfile?.name || user?.displayName || null;
+  const devAvatar = user?.photoURL || null;
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col lg:flex-row font-sans">
@@ -124,16 +126,30 @@ export default function DeveloperLayout() {
 
         {/* Signed-in Developer Session & Sign Out */}
         <div className="p-4 border-t border-slate-800 bg-slate-950/50 space-y-3">
-          <div className="px-2">
-            <p className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-              Signed In As
-            </p>
-            <p className="text-xs font-medium text-slate-200 truncate mt-0.5" title={devEmail}>
-              {devEmail}
-            </p>
-            <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-              {developerProfile?.role === 'admin' ? 'Admin' : 'Authorized Developer'}
-            </span>
+          <div className="px-2 flex items-center gap-2.5">
+            {devAvatar && (
+              <img
+                src={devAvatar}
+                alt={devName || devEmail}
+                className="w-8 h-8 rounded-full border border-slate-700 shrink-0 object-cover"
+              />
+            )}
+            <div className="min-w-0">
+              <p className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
+                Signed In (GitHub)
+              </p>
+              {devName && (
+                <p className="text-xs font-semibold text-white truncate mt-0.5" title={devName}>
+                  {devName}
+                </p>
+              )}
+              <p className="text-[11px] font-medium text-slate-300 truncate" title={devEmail}>
+                {devEmail}
+              </p>
+              <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                {developerProfile?.role === 'admin' ? 'Admin' : 'Authorized Developer'}
+              </span>
+            </div>
           </div>
 
           <button

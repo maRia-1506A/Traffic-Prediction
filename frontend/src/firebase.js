@@ -3,6 +3,7 @@ import {
   getAuth,
   setPersistence,
   browserLocalPersistence,
+  GithubAuthProvider,
 } from 'firebase/auth';
 
 // Public Firebase Web App configuration loaded strictly from Vite environment variables.
@@ -25,15 +26,20 @@ export const firebaseConfigured = Boolean(
 
 let app = null;
 let auth = null;
+let githubProvider = null;
 
 if (firebaseConfigured) {
   app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
   auth = getAuth(app);
+  githubProvider = new GithubAuthProvider();
+  githubProvider.addScope('read:user');
+  githubProvider.addScope('user:email');
+  githubProvider.setCustomParameters({ allow_signup: 'false' });
   // Keep developer session persistent across page reloads in /internal-portal/*
   setPersistence(auth, browserLocalPersistence).catch((err) => {
     console.warn('[Auth] Could not set browserLocalPersistence:', err.message);
   });
 }
 
-export { app, auth };
+export { app, auth, githubProvider };
 
