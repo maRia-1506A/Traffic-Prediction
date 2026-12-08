@@ -14,6 +14,7 @@ import {
   evaluateAlternativeRoutes,
   simulatePrediction,
   predictJourneyService,
+  forecastCorridorBaseline,
   getLiveWeatherService,
   getEngineStatusService,
   getGeoJsonRoadSummary,
@@ -803,8 +804,8 @@ const server = app.listen(PORT, HOST, () => {
   logAuthSecurityConfig();
   // Start continuous reinforcement learning evaluation worker
   startRlBackgroundWorker(3 * 60 * 1000);
-  // Start OSRM continuous road data collector (autonomous, every 5 minutes)
-  startOsrmContinuousCollector(5 * 60 * 1000);
+  // Start continuous road data & authentic model evaluation collector (every 5 minutes)
+  startOsrmContinuousCollector(5 * 60 * 1000, forecastCorridorBaseline);
 
   // ── Render Free Tier Keep-Alive: Self-ping every 14 minutes to prevent cold-start sleep ──
   // Render.com free services sleep after 15 minutes of inactivity.

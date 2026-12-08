@@ -527,30 +527,6 @@ function RouteRecordsList({ routes }) {
 let cachedHistoryData = null;
 
 export default function TrafficInsights() {
-  const CORRIDOR_PRESETS = {
-    STANDARD: {
-      id: 'STANDARD',
-      label: 'Standard (≥30 / 10–29 / <10)',
-      heavy: 30,
-      moderate: 10,
-      desc: 'Heavy ≥30 corridors (≥60%), Moderate 10–29, Light <10',
-    },
-    BALANCED: {
-      id: 'BALANCED',
-      label: 'Balanced (≥25 / 8–24 / <8)',
-      heavy: 25,
-      moderate: 8,
-      desc: 'Heavy ≥25 corridors (≥50%), Moderate 8–24, Light <8',
-    },
-    SENSITIVE: {
-      id: 'SENSITIVE',
-      label: 'Sensitive (≥15 / 5–14 / <5)',
-      heavy: 15,
-      moderate: 5,
-      desc: 'Heavy ≥15 corridors (≥30%), Moderate 5–14, Light <5',
-    },
-  };
-
   const [records, setRecords]           = useState(() => cachedHistoryData?.records || []);
   const [precomputedStats, setPrecomputedStats] = useState(() => cachedHistoryData?.stats || null);
   const [loading, setLoading]           = useState(() => !cachedHistoryData);
@@ -562,7 +538,6 @@ export default function TrafficInsights() {
   const [totalRecords, setTotalRecords] = useState(() => cachedHistoryData?.total || 0);
   const [isOffline, setIsOffline]       = useState(() => cachedHistoryData?.isOffline || false);
   const [peakSortMode, setPeakSortMode] = useState('volume'); // 'volume' | 'severity'
-  const [corridorThresholdPreset, setCorridorThresholdPreset] = useState('STANDARD');
 
   const loadData = async (isInitial = false) => {
     if (isInitial && !cachedHistoryData) {
@@ -1199,62 +1174,44 @@ export default function TrafficInsights() {
 
       {/* Congestion by hour */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-semibold text-slate-700">Congestion by Hour of Day</h3>
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-5">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <h3 className="text-sm font-semibold text-slate-800">Congestion by Hour of Day</h3>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 Live Sync
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">Number of congested observations (Moderate + Heavy + Severe) per hour across Dhaka (Hour 1 to 24)</p>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Hourly congested observations (Moderate, Heavy, Severe) across Dhaka (Hours 1–24)
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-            {/* Corridor Threshold Preset Switcher */}
-            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-              <span className="text-[10px] font-bold text-slate-400 pl-1.5 pr-0.5 uppercase tracking-wide">
-                Req:
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-4 text-xs text-slate-600 shrink-0">
+            {/* Severity Legend */}
+            <div className="flex items-center gap-3.5 font-medium whitespace-nowrap">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" /> Severe
               </span>
-              {Object.values(CORRIDOR_PRESETS).map(preset => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => setCorridorThresholdPreset(preset.id)}
-                  className={`px-2 py-0.5 text-xs font-semibold rounded-md transition cursor-pointer ${
-                    corridorThresholdPreset === preset.id
-                      ? 'bg-white text-blue-700 shadow-2xs font-bold'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                  title={preset.desc}
-                >
-                  {preset.id === 'STANDARD' ? 'Standard (30/10)' : preset.id === 'BALANCED' ? 'Balanced (25/8)' : 'Sensitive (15/5)'}
-                </button>
-              ))}
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-orange-500 inline-block" /> Heavy
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" /> Moderate
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Normal
+              </span>
             </div>
 
-            {/* Dynamic Legend based on active corridor requirement */}
-            <div className="flex items-center gap-3 font-medium text-slate-700">
-              <span className="flex items-center gap-1.5">
-                <span className="w-3 h-2 rounded bg-rose-500 inline-block" /> Severe
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-3 h-2 rounded bg-orange-500 inline-block" /> Heavy
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-3 h-2 rounded bg-amber-400 inline-block" /> Moderate
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-3 h-2 rounded bg-emerald-500 inline-block" /> Normal
-              </span>
-            </div>
+            <span className="hidden sm:block h-4 w-px bg-slate-200" aria-hidden="true" />
 
             <button
               type="button"
               onClick={() => loadData(false)}
               disabled={isSyncing}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 active:bg-slate-300 rounded-lg transition disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-200 rounded-lg transition disabled:opacity-60 cursor-pointer whitespace-nowrap shadow-2xs"
               title="Refresh this chart with latest data"
             >
               <svg

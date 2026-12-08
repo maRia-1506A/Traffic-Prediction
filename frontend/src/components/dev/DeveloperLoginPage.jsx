@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { ShieldCheck, AlertCircle, Loader2, Lock } from 'lucide-react';
+import { Navigate, useLocation, useNavigate, Link } from 'react-router-dom';
+import { AlertCircle, Loader2, Lock, ArrowLeft, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
 function GitHubIcon({ className = 'w-5 h-5' }) {
@@ -29,19 +29,26 @@ export default function DeveloperLoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const targetPath = location.state?.from?.pathname || '/internal-portal/insights';
+  const targetPath = location.state?.from?.pathname || '/developer-portal/insights';
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center gap-3 text-slate-200 px-4">
-        <div className="w-10 h-10 border-4 border-indigo-500/30 border-t-indigo-500 rounded-full animate-spin" />
-        <p className="text-sm font-medium text-slate-300">Checking GitHub authentication session...</p>
+      <div className="min-h-screen bg-[#F4F7FB] flex flex-col items-center justify-center gap-3 text-slate-600 px-4">
+        <div className="w-10 h-10 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin" />
+        <p className="text-sm font-medium text-slate-600">
+          Checking GitHub authentication session...
+        </p>
       </div>
     );
   }
 
   if (isAuthorizedDeveloper) {
-    return <Navigate to={targetPath === '/internal-portal' ? '/internal-portal/insights' : targetPath} replace />;
+    return (
+      <Navigate
+        to={targetPath === '/developer-portal' ? '/developer-portal/insights' : targetPath}
+        replace
+      />
+    );
   }
 
   const handleGithubLogin = async () => {
@@ -51,7 +58,7 @@ export default function DeveloperLoginPage() {
       const user = await loginWithGithub();
       if (user) {
         navigate(
-          targetPath && targetPath !== '/internal-portal' ? targetPath : '/internal-portal/insights',
+          targetPath && targetPath !== '/developer-portal' ? targetPath : '/developer-portal/insights',
           { replace: true }
         );
       }
@@ -84,84 +91,124 @@ export default function DeveloperLoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center px-4 py-10 font-sans">
-      <div className="w-full max-w-md space-y-6">
-        {/* Header */}
-        <div className="text-center space-y-2">
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center shadow-lg">
-            <ShieldCheck className="w-7 h-7 text-indigo-400" />
+    <div className="min-h-screen bg-[#F4F7FB] flex flex-col font-sans text-slate-800 relative overflow-hidden">
+      {/* Subtle TrafficPulse Ocean-Blue Atmospheric Top Accent */}
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-gradient-to-b from-blue-100/60 via-sky-50/40 to-transparent"
+        aria-hidden="true"
+      />
+
+      {/* Minimal Top Bar matching Public Navbar */}
+      <header className="relative z-10 bg-white/85 backdrop-blur-md border-b border-slate-200/90 h-14 px-4 sm:px-6 flex items-center justify-between">
+        <Link to="/" className="flex items-center gap-2.5 group">
+          <img
+            src="/logo/logo.svg"
+            alt="TrafficPulse Logo"
+            className="w-8 h-8 rounded-lg object-contain shadow-2xs group-hover:scale-105 transition-transform"
+          />
+          <span className="font-bold text-slate-900 text-base tracking-tight group-hover:text-blue-600 transition-colors">
+            TrafficPulse
+          </span>
+          <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/80">
+            Developer Portal
+          </span>
+        </Link>
+
+        <Link
+          to="/"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-blue-700 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-200 transition"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back to Site</span>
+        </Link>
+      </header>
+
+      {/* Centered Login Card */}
+      <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-10">
+        <div className="w-full max-w-md space-y-5">
+          {/* Card */}
+          <div className="bg-white border border-slate-200/90 rounded-2xl shadow-lg shadow-slate-200/60 overflow-hidden">
+            {/* Top Ocean-Blue Accent Bar */}
+            <div className="h-1.5 w-full bg-gradient-to-r from-blue-600 via-sky-500 to-teal-500" />
+
+            <div className="p-6 sm:p-8 space-y-6">
+              {/* Brand & Title */}
+              <div className="text-center space-y-2.5">
+                <div className="w-12 h-12 mx-auto rounded-2xl bg-blue-50 border border-blue-200/80 flex items-center justify-center shadow-2xs">
+                  <ShieldCheck className="w-6 h-6 text-blue-600" />
+                </div>
+                <div>
+                  <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                    TrafficPulse Internal Portal
+                  </h1>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Private Developer Console · GitHub OAuth Required
+                  </p>
+                </div>
+              </div>
+
+              {!firebaseConfigured && (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 space-y-1">
+                  <p className="font-semibold">Firebase Web App Config Required</p>
+                  <p className="text-amber-700 leading-relaxed">
+                    Set <code className="font-mono font-semibold">VITE_FIREBASE_API_KEY</code> and related{' '}
+                    <code className="font-mono font-semibold">VITE_FIREBASE_*</code> variables in{' '}
+                    <code className="font-mono font-semibold">frontend/.env.local</code> or{' '}
+                    <code className="font-mono font-semibold">frontend/.env.production</code> to enable GitHub sign-in.
+                  </p>
+                </div>
+              )}
+
+              {(errorMsg || authError) && (
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-start gap-2.5"
+                >
+                  <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                  <span>{errorMsg || authError}</span>
+                </div>
+              )}
+
+              <div className="bg-slate-50/90 border border-slate-200/80 rounded-xl p-4 space-y-2 text-center">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-blue-200/80 text-[11px] font-semibold text-blue-700 shadow-2xs">
+                  <Lock className="w-3 h-3 text-blue-600" />
+                  GitHub Account Access Only
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Sign in with an authorized TrafficPulse GitHub account to access live telemetry,
+                  RL policy controls, model evaluations, and prediction logs.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleGithubLogin}
+                disabled={submitting || !firebaseConfigured}
+                className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] disabled:opacity-50 text-white font-semibold text-sm transition flex items-center justify-center gap-2.5 shadow-sm shadow-blue-600/20 cursor-pointer"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-white" />
+                    Verifying GitHub Account...
+                  </>
+                ) : (
+                  <>
+                    <GitHubIcon className="w-5 h-5 text-white" />
+                    Continue with GitHub
+                  </>
+                )}
+              </button>
+
+              <div className="pt-3 border-t border-slate-100 text-center">
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Public access is restricted. Only pre-authorized GitHub developer accounts
+                  verified by the server may enter the Developer Portal.
+                </p>
+              </div>
+            </div>
           </div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">
-            TrafficPulse Internal Portal
-          </h1>
-          <p className="text-xs text-slate-400">
-            Private Developer Console · GitHub OAuth Required
-          </p>
         </div>
-
-        {/* GitHub-Only Login Card */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-5">
-          {!firebaseConfigured && (
-            <div className="p-3.5 rounded-xl bg-amber-950/60 border border-amber-700/60 text-xs text-amber-200 space-y-1">
-              <p className="font-semibold">Firebase Web App Config Required</p>
-              <p className="text-amber-300/90 leading-relaxed">
-                Set <code className="font-mono">VITE_FIREBASE_API_KEY</code> and related{' '}
-                <code className="font-mono">VITE_FIREBASE_*</code> variables in{' '}
-                <code className="font-mono">frontend/.env.local</code> or{' '}
-                <code className="font-mono">frontend/.env.production</code> to enable GitHub sign-in.
-              </p>
-            </div>
-          )}
-
-          {(errorMsg || authError) && (
-            <div
-              role="alert"
-              className="p-3.5 rounded-xl bg-rose-950/60 border border-rose-700/60 text-xs text-rose-200 flex items-start gap-2.5"
-            >
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              <span>{errorMsg || authError}</span>
-            </div>
-          )}
-
-          <div className="space-y-3 text-center">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-[11px] font-medium text-slate-300">
-              <Lock className="w-3 h-3 text-indigo-400" />
-              GitHub Account Access Only
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Sign in with an authorized TrafficPulse project GitHub account to access internal telemetry,
-              reinforcement learning controls, model evaluations, and prediction logs.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleGithubLogin}
-            disabled={submitting || !firebaseConfigured}
-            className="w-full py-3 px-4 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-950 font-semibold text-sm transition flex items-center justify-center gap-2.5 shadow-sm cursor-pointer"
-          >
-            {submitting ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin text-slate-800" />
-                Verifying GitHub Account...
-              </>
-            ) : (
-              <>
-                <GitHubIcon className="w-5 h-5 text-slate-950" />
-                Continue with GitHub
-              </>
-            )}
-          </button>
-
-          <div className="pt-3 border-t border-slate-800 text-center">
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              Public access is blocked. Only pre-authorized GitHub developer accounts verified
-              by the server may enter the Developer Portal.
-            </p>
-          </div>
-        </div>
-      </div>
+      </main>
     </div>
   );
 }
-

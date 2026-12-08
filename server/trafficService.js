@@ -214,6 +214,8 @@ export function getTrafficDataIndex(forceRefresh = false) {
       const roadTypeRaw = getStr('road_type');
       const volVehHr = getNum('traffic_volume_veh_hr', 350);
       const occPct = getNum('occupancy_rate_pct', 15);
+      const roadConstruction = getStr('road_construction').toLowerCase() === 'yes';
+      const accidentIncident = getStr('accident_incident').toLowerCase() === 'yes';
 
       totalRecords++;
       if (timestamp) {
@@ -330,6 +332,8 @@ export function getTrafficDataIndex(forceRefresh = false) {
             rainfall_mm: rainMm,
             traffic_volume_veh_hr: volVehHr,
             occupancy_rate_pct: occPct,
+            road_construction: roadConstruction,
+            accident_incident: accidentIncident,
             timestamp: timestamp || 'Live',
           };
         }
@@ -340,6 +344,8 @@ export function getTrafficDataIndex(forceRefresh = false) {
           osm_id: osmId,
           traffic_level: rawLevel,
           traffic_speed_kmh: !Number.isNaN(speed) ? speed : 0,
+          road_construction: roadConstruction,
+          accident_incident: accidentIncident,
           timestamp,
           road_route_id: roadRouteId,
         };
@@ -965,6 +971,8 @@ export function getAllRoutesTelemetry(forceRefresh = false) {
         rainfall_mm: Number(historical.rainfall_mm || 0),
         volume_veh_hr: Number(historical.traffic_volume_veh_hr || 350),
         occupancy_pct: Number(historical.occupancy_rate_pct || 15),
+        road_construction: Boolean(historical.road_construction),
+        accident_incident: Boolean(historical.accident_incident),
         last_updated: historical.timestamp || 'Live'
       };
     } else {
@@ -1361,6 +1369,82 @@ async function fetchOsrmRoadGeometry(waypoints) {
   return null;
 }
 
+/**
+ * Pure model corridor forecast (Bayesian historical telemetry + OpenWeather + RL policy),
+ * deliberately WITHOUT querying Google Maps live traffic so background RL evaluation
+ * can compare genuine model predictions against independent Google Routes ground truth.
+ */
+export async function forecastCorridorBaseline({
+  corridorCode = null,
+  from = '',
+  to = '',
+  distKm = 6.5,
+  freeFlowMin = 11.0,
+  nowDate = new Date(),
+} = {}) {
+  const dhakaNow = new Date(nowDate.toLocaleString('en-US', { timeZone: 'Asia/Dhaka' }));
+  const hour = dhakaNow.getHours();
+  const minute = dhakaNow.getMinutes();
+  const floatHour = hour + minute / 60.0;
+  const resolvedDay = dhakaNow.toLocaleDateString('en-US', { weekday: 'long' });
+  const isWeekend = resolvedDay === 'Friday' || resolvedDay === 'Saturday';
+  const dayType = isWeekend ? 'weekend' : 'weekday';
+
+  const fTrim = (from || '').trim();
+  const tTrim = (to || '').trim();
+  const targetHour = floatHour === 0 ? 24.0 : floatHour;
+
+  const { baselineSpeed } = computeBayesianBaseline({
+    corridorCode,
+    fromName: fTrim,
+    toName: tTrim,
+    targetHour,
+    targetDay: resolvedDay,
+    isTargetWeekend: isWeekend,
+  });
+
+  const liveWeather = await openWeatherClient.getDhakaWeather().catch(() => ({
+    condition: 'Clear',
+    speed_penalty_pct: 0,
+  }));
+  const weatherPenalty = (liveWeather?.speed_penalty_pct || 0) / 100.0;
+  const adjustedSpeed = Math.max(5.0, baselineSpeed * (1.0 - weatherPenalty * 0.35));
+
+  const safeFreeFlow = Math.max(2.5, Number(freeFlowMin) || 10.0);
+  const safeDistKm = Math.max(1.0, Number(distKm) || 5.0);
+
+  let travelTimeMin = Number(Math.max(safeFreeFlow, (safeDistKm / adjustedSpeed) * 60.0).toFixed(1));
+  let delayMin = Number(Math.max(0, travelTimeMin - safeFreeFlow).toFixed(1));
+  let speedKmh = Number(Math.max(5.0, safeDistKm / Math.max(travelTimeMin / 60.0, 0.05)).toFixed(1));
+
+  const corridorKey = normalizeCorridorKey(fTrim, tTrim, corridorCode);
+  const rlPolicy = await getPolicyMultiplier(corridorKey, hour, dayType);
+  if (rlPolicy && rlPolicy.totalEpisodes > 0) {
+    speedKmh = Number(Math.max(4.5, speedKmh * rlPolicy.speedMultiplier).toFixed(1));
+    delayMin = Number(Math.max(0, delayMin * rlPolicy.delayMultiplier).toFixed(1));
+    travelTimeMin = Number(Math.max(safeFreeFlow, safeFreeFlow + delayMin).toFixed(1));
+  }
+
+  const ratio = Number((travelTimeMin / Math.max(safeFreeFlow, 1.0)).toFixed(2));
+  const predictedLevel = (ratio >= 2.1 || delayMin >= 15.0 || speedKmh < 14.0)
+    ? 'High'
+    : (ratio >= 1.35 || delayMin >= 4.0 || speedKmh < 24.0)
+      ? 'Medium'
+      : 'Low';
+
+  return {
+    from: fTrim,
+    to: tTrim,
+    corridorKey,
+    hourBucket: hour,
+    dayType,
+    weather: liveWeather?.condition || 'Clear',
+    predictedTimeMin: travelTimeMin,
+    predictedSpeedKmh: speedKmh,
+    predictedLevel,
+  };
+}
+
 // Predict journey endpoint supporting Day/Date, Time, From, To
 // Powered by Google Maps Routes API v2 + OpenWeatherMap API + OSM Network
 export async function predictJourneyService({ date, day, time, from, to }) {
@@ -1622,6 +1706,8 @@ export async function predictJourneyService({ date, day, time, from, to }) {
         level: mapped,
         raw_level: rawLvl,
         speed_kmh: Number(obs.traffic_speed_kmh || 0),
+        road_construction: Boolean(obs.road_construction),
+        accident_incident: Boolean(obs.accident_incident),
         timestamp: obs.timestamp || '',
         corridor: obs.road_route_id || '',
       },
@@ -2051,6 +2137,65 @@ export async function predictJourneyService({ date, day, time, from, to }) {
 
   const bestAlt = alternativeRoutes[0] || null;
 
+  // Detect active road construction zones along primary and alternative routes
+  const allLiveCorridors = getAllRoutesTelemetry();
+  const activeConstructionCorridors = allLiveCorridors.filter(c => c.road_construction);
+  const detectRouteConstructionZones = (routeCoords = [], segs = [], directCorridor = null) => {
+    const zones = [];
+    const seenKeys = new Set();
+
+    const addZone = (pt, label, code, updated = 'Live') => {
+      if (!pt || pt.length < 2) return;
+      const k = `${Number(pt[0]).toFixed(3)},${Number(pt[1]).toFixed(3)}`;
+      if (seenKeys.has(k)) return;
+      seenKeys.add(k);
+      zones.push({ coords: pt, road_name: label, route_code: code || '', last_updated: updated });
+    };
+
+    if (directCorridor) {
+      const liveDirect = activeConstructionCorridors.find(c => c.route_code === directCorridor.route_code);
+      if (liveDirect && routeCoords.length >= 2) {
+        addZone(routeCoords[Math.floor(routeCoords.length * 0.5)], liveDirect.route_id, liveDirect.route_code, liveDirect.last_updated);
+      }
+    }
+
+    (segs || []).forEach(seg => {
+      if (seg?.observed_telemetry?.road_construction && seg.coordinates?.length >= 2) {
+        const mid = seg.coordinates[Math.floor(seg.coordinates.length / 2)];
+        addZone(mid, seg.name || 'Road Construction Zone', seg.observed_telemetry.corridor, seg.observed_telemetry.timestamp || 'Live');
+      }
+    });
+
+    if (routeCoords.length >= 2 && activeConstructionCorridors.length > 0) {
+      activeConstructionCorridors.forEach(c => {
+        const wps = (c.waypoints || []).map(w => w.coords).filter(Boolean);
+        const testPts = wps.length > 0 ? wps : [c.origin_coords, c.dest_coords].filter(Boolean);
+        let matchedPt = null;
+        for (const rPt of routeCoords) {
+          for (const tPt of testPts) {
+            if (haversineKm(rPt, tPt) <= 0.75) {
+              matchedPt = rPt;
+              break;
+            }
+          }
+          if (matchedPt) break;
+        }
+        if (matchedPt) {
+          addZone(matchedPt, c.route_id, c.route_code, c.last_updated || 'Live');
+        }
+      });
+    }
+
+    return zones;
+  };
+
+  const primaryConstructionZones = detectRouteConstructionZones(primaryRoadCoords, primarySegments, matchedCorridor);
+  alternativeRoutes.forEach(alt => {
+    const zones = detectRouteConstructionZones(alt.road_coords || [], alt.road_segments || [], null);
+    alt.construction_zones = zones;
+    alt.has_construction = zones.length > 0;
+  });
+
   // Google Maps Navigation URL for Primary Route
   const primaryGmapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${origCoords[0]},${origCoords[1]}&destination=${destCoords[0]},${destCoords[1]}&travelmode=driving`;
 
@@ -2097,7 +2242,9 @@ export async function predictJourneyService({ date, day, time, from, to }) {
       polyline: googleRouteData?.primary?.polyline || null,
       road_coords: primaryRoadCoords,
       road_segments: primarySegments,
-      checkpoints: primaryCheckpoints
+      checkpoints: primaryCheckpoints,
+      has_construction: primaryConstructionZones.length > 0,
+      construction_zones: primaryConstructionZones
     },
     has_alternative: alternativeRoutes.length > 0,
     alternative_route: bestAlt,
@@ -2197,6 +2344,8 @@ export function getMonitoredCorridorsOsmOverlay() {
       rainfall_mm: r.rainfall_mm,
       volume_veh_hr: r.volume_veh_hr,
       occupancy_pct: r.occupancy_pct,
+      road_construction: Boolean(r.road_construction),
+      accident_incident: Boolean(r.accident_incident),
       is_official: r.is_official,
       last_updated: r.last_updated || 'CSV Telemetry',
       coordinates: corridorGeometryCache[r.route_code] || (r.waypoints || []).map(w => w.coords),

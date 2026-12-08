@@ -126,6 +126,23 @@ const createBottleneckRadarMarker = (delay, name) => {
   });
 };
 
+const createConstructionMarker = (name, routeCode = '') => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28" style="display:block">
+    <circle cx="14" cy="14" r="12.5" fill="#FBBF24" stroke="#ffffff" stroke-width="2.2"/>
+    <circle cx="12.2" cy="8.1" r="1.65" fill="#111827"/>
+    <path d="M10.4 10.6 L14.1 11.4 L16.2 14.3 L14.8 15.3 L13.1 13.0 L11.8 15.8 L13.7 20.5 L12.0 21.1 L10.3 17.0 L8.5 21.1 L6.9 20.4 L9.1 14.9 Z" fill="#111827"/>
+    <path d="M12.9 13.3 L18.5 18.8" stroke="#111827" stroke-width="1.5" stroke-linecap="round"/>
+    <path d="M15.8 20.8 C16.7 18.7 19.6 18.4 21.4 20.8 Z" fill="#111827"/>
+  </svg>`;
+  return L.divIcon({
+    className: '',
+    html: `<div title="Road Construction · ${routeCode} ${name}" style="width:28px;height:28px;cursor:pointer;filter:drop-shadow(0 2px 5px rgba(0,0,0,0.38))">${svg}</div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    popupAnchor: [0, -15],
+  });
+};
+
 // Simple haversine formula for transit measurement tool
 const calcDistanceKm = (coord1, coord2) => {
   const R = 6371;
@@ -150,6 +167,7 @@ export default function ExploreMap() {
   const waypointLayerRef     = useRef(null);
   const selectionLayerRef    = useRef(null);
   const bottleneckLayerRef   = useRef(null);
+  const constructionLayerRef = useRef(null);
   const measureLayerRef      = useRef(null);
 
   // Data state
@@ -171,6 +189,7 @@ export default function ExploreMap() {
   const [showWaypoints, setShowWaypoints]         = useState(false);
   const [flowAnimation, setFlowAnimation]         = useState(false);
   const [showBottlenecks, setShowBottlenecks]     = useState(true);
+  const [showConstruction, setShowConstruction]   = useState(true);
   const [showDirectoryDrawer, setShowDirectoryDrawer] = useState(false);
   const [directorySort, setDirectorySort]         = useState('DELAY_DESC'); // 'CODE' | 'DELAY_DESC' | 'SPEED_ASC' | 'SPEED_DESC'
   const [tileKey, setTileKey]                     = useState('osm'); // 'osm' | 'esriStreet' | 'esriDark'
@@ -245,6 +264,8 @@ export default function ExploreMap() {
           temperature_c: r.temperature_c ?? overlay?.temperature_c ?? 28,
           volume_veh_hr: r.volume_veh_hr ?? overlay?.volume_veh_hr ?? 420,
           occupancy_pct: r.occupancy_pct ?? overlay?.occupancy_pct ?? 25,
+          road_construction: Boolean(r.road_construction ?? overlay?.road_construction),
+          accident_incident: Boolean(r.accident_incident ?? overlay?.accident_incident),
         };
       });
 
@@ -374,8 +395,9 @@ export default function ExploreMap() {
     corridorLayerRef.current   = L.layerGroup().addTo(map);
     bypassLayerRef.current     = L.layerGroup().addTo(map);
     waypointLayerRef.current   = L.layerGroup().addTo(map);
-    bottleneckLayerRef.current = L.layerGroup().addTo(map);
-    selectionLayerRef.current  = L.layerGroup().addTo(map);
+    bottleneckLayerRef.current   = L.layerGroup().addTo(map);
+    constructionLayerRef.current = L.layerGroup().addTo(map);
+    selectionLayerRef.current    = L.layerGroup().addTo(map);
     measureLayerRef.current    = L.layerGroup().addTo(map);
     mapRef.current             = map;
 
@@ -394,6 +416,7 @@ export default function ExploreMap() {
       bypassLayerRef.current = null;
       waypointLayerRef.current = null;
       bottleneckLayerRef.current = null;
+      constructionLayerRef.current = null;
       selectionLayerRef.current = null;
       measureLayerRef.current = null;
     };
@@ -491,6 +514,7 @@ export default function ExploreMap() {
             <div style="font-size:12px;font-weight:600;color:#1e293b;margin-bottom:6px">
               ${route.origin_name} &rarr; ${route.dest_name}
             </div>
+            ${route.road_construction ? `<div style="margin-bottom:6px;padding:3px 7px;border-radius:6px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:10.5px;font-weight:700;display:inline-block">Road Construction Active</div>` : ''}
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#f8fafc;padding:6px 8px;border-radius:8px;font-size:11px;border:1px solid #e2e8f0;margin-bottom:6px">
               <div>Speed: <b style="color:#0f172a">${route.traffic_speed_kmh} km/h</b></div>
               <div>Delay: <b style="color:#ea580c">+${route.traffic_delay_min} min</b></div>
@@ -682,6 +706,39 @@ export default function ExploreMap() {
       marker.addTo(bnl);
     });
   }, [showBottlenecks, topBottlenecks]);
+
+  // ── 7b. Render Google-Maps-style Road Construction Sign Markers ─────────────
+  useEffect(() => {
+    const cl = constructionLayerRef.current;
+    if (!cl) return;
+    cl.clearLayers();
+
+    if (!showConstruction) return;
+
+    visibleRoutes
+      .filter(r => r.road_construction && r.road_coords && r.road_coords.length >= 2)
+      .forEach(r => {
+        const midCoord = r.road_coords[Math.floor(r.road_coords.length / 2)];
+        if (!midCoord) return;
+
+        const marker = L.marker(midCoord, {
+          icon: createConstructionMarker(`${r.origin_name} → ${r.dest_name}`, r.route_code),
+          pane: 'markerPane',
+          zIndexOffset: 760,
+        });
+
+        marker.bindTooltip(`
+          <div style="font-family:Inter,sans-serif;font-size:11px">
+            <strong style="color:#b45309">${r.route_code}: Road Construction</strong><br>
+            <span>${r.origin_name} &rarr; ${r.dest_name}</span><br>
+            <span style="color:#d97706">Speed: ${r.traffic_speed_kmh} km/h · Delay: +${r.traffic_delay_min}m</span>
+          </div>
+        `, { direction: 'top', offset: [0, -15] });
+
+        marker.on('click', () => setSelectedRoute(r));
+        marker.addTo(cl);
+      });
+  }, [showConstruction, visibleRoutes]);
 
   // ── 8. Transit Exact Road Routing Measure Tool (Click 2 points on map) ────
   useEffect(() => {
@@ -1111,6 +1168,26 @@ export default function ExploreMap() {
               <span>Bottleneck Radars</span>
             </button>
 
+            {/* Road Construction Signs Toggle */}
+            <button
+              onClick={() => setShowConstruction(!showConstruction)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium transition ${
+                showConstruction
+                  ? 'bg-amber-50 border-amber-300 text-amber-800'
+                  : 'bg-slate-50 border-slate-200 text-slate-500 hover:text-slate-700'
+              }`}
+              title="Show road construction worker signs on active roadwork corridors"
+            >
+              <span className="w-3.5 h-3.5 rounded-full bg-amber-400 border border-white shadow-2xs inline-flex items-center justify-center">
+                <svg width="9" height="9" viewBox="0 0 28 28" aria-hidden="true">
+                  <circle cx="12.2" cy="8.1" r="2" fill="#111827" />
+                  <path d="M10.4 10.6 L14.1 11.4 L16.2 14.3 L14.8 15.3 L13.1 13.0 L11.8 15.8 L13.7 20.5 L12.0 21.1 L10.3 17.0 L8.5 21.1 L6.9 20.4 L9.1 14.9 Z" fill="#111827" />
+                  <path d="M15.8 20.8 C16.7 18.7 19.6 18.4 21.4 20.8 Z" fill="#111827" />
+                </svg>
+              </span>
+              <span>Roadwork Signs</span>
+            </button>
+
             {/* Bypass Hubs Toggle */}
             <button
               onClick={() => setShowBypasses(!showBypasses)}
@@ -1451,6 +1528,18 @@ export default function ExploreMap() {
                 <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
                 {selectedRoute.road_type} &middot; {selectedRoute.num_lanes || 4} Lanes
               </p>
+              {selectedRoute.road_construction && (
+                <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800">
+                  <span className="w-3.5 h-3.5 rounded-full bg-amber-400 border border-white inline-flex items-center justify-center">
+                    <svg width="9" height="9" viewBox="0 0 28 28" aria-hidden="true">
+                      <circle cx="12.2" cy="8.1" r="2" fill="#111827" />
+                      <path d="M10.4 10.6 L14.1 11.4 L16.2 14.3 L14.8 15.3 L13.1 13.0 L11.8 15.8 L13.7 20.5 L12.0 21.1 L10.3 17.0 L8.5 21.1 L6.9 20.4 L9.1 14.9 Z" fill="#111827" />
+                      <path d="M15.8 20.8 C16.7 18.7 19.6 18.4 21.4 20.8 Z" fill="#111827" />
+                    </svg>
+                  </span>
+                  Road Construction Active
+                </div>
+              )}
             </div>
 
             {/* Real-time Telemetry Metrics Grid */}
@@ -1533,6 +1622,16 @@ export default function ExploreMap() {
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-full bg-rose-500"></span> Heavy/Severe (&lt;15 km/h)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3.5 h-3.5 rounded-full bg-amber-400 border border-white shadow-2xs inline-flex items-center justify-center">
+              <svg width="9" height="9" viewBox="0 0 28 28" aria-hidden="true">
+                <circle cx="12.2" cy="8.1" r="2" fill="#111827" />
+                <path d="M10.4 10.6 L14.1 11.4 L16.2 14.3 L14.8 15.3 L13.1 13.0 L11.8 15.8 L13.7 20.5 L12.0 21.1 L10.3 17.0 L8.5 21.1 L6.9 20.4 L9.1 14.9 Z" fill="#111827" />
+                <path d="M15.8 20.8 C16.7 18.7 19.6 18.4 21.4 20.8 Z" fill="#111827" />
+              </svg>
+            </span>
+            Road Construction
           </span>
         </div>
       </div>

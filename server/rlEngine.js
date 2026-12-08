@@ -286,52 +286,17 @@ export async function evaluatePendingPredictions({ currentPrediction = null, lim
         actualLevel = predLevel;
       }
 
-      const errorPct = Number(((Math.abs(predTime - actualTimeMin) / Math.max(actualTimeMin, 1.0)) * 100).toFixed(1));
-      const isExactLevel = predLevel === actualLevel;
-      const isSuccess = errorPct <= 15.0 || (isExactLevel && errorPct <= 25.0);
-      const status = isSuccess ? 'SUCCESS' : 'FAIL';
-
-      let reward = 0.0;
-      if (errorPct <= 5.0) reward = 1.0;
-      else if (errorPct <= 15.0) reward = 0.6;
-      else if (errorPct <= 25.0) reward = isExactLevel ? 0.2 : -0.2;
-      else if (errorPct <= 40.0) reward = -0.6;
-      else reward = -1.0;
-      if (isExactLevel && reward < 1.0) reward = Math.min(1.0, reward + 0.2);
-
-      const currentPolicy = await getPolicyMultiplier(corridorKey, hourBucket, dayType);
-      const learningRate = 0.12;
-
-      const timeRatio = actualTimeMin / Math.max(predTime, 1.0);
-      const speedRatio = actualSpeedKmh / Math.max(predSpeed, 1.0);
-      const deltaDelay = (timeRatio - 1.0) * learningRate;
-      const deltaSpeed = (speedRatio - 1.0) * learningRate;
-
-      const newDelayMult = Number(Math.max(0.6, Math.min(2.5, currentPolicy.delayMultiplier + deltaDelay)).toFixed(4));
-      const newSpeedMult = Number(Math.max(0.5, Math.min(1.8, currentPolicy.speedMultiplier + deltaSpeed)).toFixed(4));
-      const newQ = Number((currentPolicy.qValue + learningRate * (reward - currentPolicy.qValue)).toFixed(3));
-      const totalEpisodes = currentPolicy.totalEpisodes + 1;
-      const successCount = currentPolicy.successCount + (isSuccess ? 1 : 0);
-      const failCount = currentPolicy.failCount + (isSuccess ? 0 : 1);
-
-      await supabase
-        .from('rl_policy_weights')
-        .upsert({
-          corridor_key: corridorKey,
-          hour_bucket: hourBucket,
-          day_type: dayType,
-          speed_multiplier: newSpeedMult,
-          delay_multiplier: newDelayMult,
-          q_value: newQ,
-          total_episodes: totalEpisodes,
-          success_count: successCount,
-          fail_count: failCount,
-          last_reward: reward,
-          last_error_pct: errorPct,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'corridor_key,hour_bucket,day_type' });
-
-      policyCache.delete(`${corridorKey}:${hourBucket}:${dayType}`);
+      const { errorPct, status, reward, newSpeedMult, newDelayMult, totalEpisodes } = await scoreAndUpdatePolicy({
+        corridorKey,
+        hourBucket,
+        dayType,
+        predTime,
+        predSpeed,
+        predLevel,
+        actualTimeMin,
+        actualSpeedKmh,
+        actualLevel,
+      });
 
       await supabase
         .from('rl_prediction_evaluations')
@@ -455,53 +420,17 @@ export async function evaluatePendingPredictions({ currentPrediction = null, lim
         }
 
         const predTime = parseFloat(item.predicted_time_min);
-        const errorPct = Number(((Math.abs(predTime - actualTimeMin) / Math.max(actualTimeMin, 1.0)) * 100).toFixed(1));
-        const isExactLevel = item.predicted_level === actualLevel;
-        const isSuccess = errorPct <= 15.0 || (isExactLevel && errorPct <= 25.0);
-        const status = isSuccess ? 'SUCCESS' : 'FAIL';
-
-        let reward = 0.0;
-        if (errorPct <= 5.0) reward = 1.0;
-        else if (errorPct <= 15.0) reward = 0.6;
-        else if (errorPct <= 25.0) reward = isExactLevel ? 0.2 : -0.2;
-        else if (errorPct <= 40.0) reward = -0.6;
-        else reward = -1.0;
-        if (isExactLevel && reward < 1.0) reward = Math.min(1.0, reward + 0.2);
-
-        const currentPolicy = await getPolicyMultiplier(item.corridor_key, item.hour_bucket, item.day_type);
-        const learningRate = 0.12;
-
-        const timeRatio = actualTimeMin / Math.max(predTime, 1.0);
-        const speedRatio = actualSpeedKmh / Math.max(parseFloat(item.predicted_speed_kmh), 1.0);
-
-        const deltaDelay = (timeRatio - 1.0) * learningRate;
-        const deltaSpeed = (speedRatio - 1.0) * learningRate;
-
-        const newDelayMult = Number(Math.max(0.6, Math.min(2.5, currentPolicy.delayMultiplier + deltaDelay)).toFixed(4));
-        const newSpeedMult = Number(Math.max(0.5, Math.min(1.8, currentPolicy.speedMultiplier + deltaSpeed)).toFixed(4));
-        const newQ = Number((currentPolicy.qValue + learningRate * (reward - currentPolicy.qValue)).toFixed(3));
-        const totalEpisodes = currentPolicy.totalEpisodes + 1;
-        const successCount = currentPolicy.successCount + (isSuccess ? 1 : 0);
-        const failCount = currentPolicy.failCount + (isSuccess ? 0 : 1);
-
-        await supabase
-          .from('rl_policy_weights')
-          .upsert({
-            corridor_key: item.corridor_key,
-            hour_bucket: item.hour_bucket,
-            day_type: item.day_type,
-            speed_multiplier: newSpeedMult,
-            delay_multiplier: newDelayMult,
-            q_value: newQ,
-            total_episodes: totalEpisodes,
-            success_count: successCount,
-            fail_count: failCount,
-            last_reward: reward,
-            last_error_pct: errorPct,
-            updated_at: new Date().toISOString(),
-          }, { onConflict: 'corridor_key,hour_bucket,day_type' });
-
-        policyCache.delete(`${item.corridor_key}:${item.hour_bucket}:${item.day_type}`);
+        const { errorPct, status, reward } = await scoreAndUpdatePolicy({
+          corridorKey: item.corridor_key,
+          hourBucket: item.hour_bucket,
+          dayType: item.day_type,
+          predTime,
+          predSpeed: parseFloat(item.predicted_speed_kmh),
+          predLevel: item.predicted_level,
+          actualTimeMin,
+          actualSpeedKmh,
+          actualLevel,
+        });
 
         await supabase
           .from('rl_prediction_evaluations')
@@ -1047,6 +976,101 @@ export async function trainWithRealLifeData({ sampleCount = 1000, corridorFilter
 }
 
 /**
+ * Shared scoring + online Q-learning policy update helper used across on-demand,
+ * pending-queue, and continuous background live ground-truth evaluations.
+ */
+async function scoreAndUpdatePolicy({
+  corridorKey,
+  hourBucket,
+  dayType,
+  predTime,
+  predSpeed,
+  predLevel,
+  actualTimeMin,
+  actualSpeedKmh,
+  actualLevel,
+}) {
+  const errorPct = Number(((Math.abs(predTime - actualTimeMin) / Math.max(actualTimeMin, 1.0)) * 100).toFixed(1));
+  const isExactLevel = predLevel === actualLevel;
+  const isSuccess = errorPct <= 15.0 || (isExactLevel && errorPct <= 25.0);
+  const status = isSuccess ? 'SUCCESS' : 'FAIL';
+
+  let reward = 0.0;
+  if (errorPct <= 5.0) reward = 1.0;
+  else if (errorPct <= 15.0) reward = 0.6;
+  else if (errorPct <= 25.0) reward = isExactLevel ? 0.2 : -0.2;
+  else if (errorPct <= 40.0) reward = -0.6;
+  else reward = -1.0;
+  if (isExactLevel && reward < 1.0) reward = Math.min(1.0, reward + 0.2);
+
+  const currentPolicy = await getPolicyMultiplier(corridorKey, hourBucket, dayType);
+  const learningRate = 0.12;
+
+  const timeRatio = actualTimeMin / Math.max(predTime, 1.0);
+  const speedRatio = actualSpeedKmh / Math.max(predSpeed, 1.0);
+  const deltaDelay = (timeRatio - 1.0) * learningRate;
+  const deltaSpeed = (speedRatio - 1.0) * learningRate;
+
+  const newDelayMult = Number(Math.max(0.6, Math.min(2.5, currentPolicy.delayMultiplier + deltaDelay)).toFixed(4));
+  const newSpeedMult = Number(Math.max(0.5, Math.min(1.8, currentPolicy.speedMultiplier + deltaSpeed)).toFixed(4));
+  const newQ = Number((currentPolicy.qValue + learningRate * (reward - currentPolicy.qValue)).toFixed(3));
+  const totalEpisodes = currentPolicy.totalEpisodes + 1;
+  const successCount = currentPolicy.successCount + (isSuccess ? 1 : 0);
+  const failCount = currentPolicy.failCount + (isSuccess ? 0 : 1);
+
+  if (supabase) {
+    await supabase
+      .from('rl_policy_weights')
+      .upsert({
+        corridor_key: corridorKey,
+        hour_bucket: hourBucket,
+        day_type: dayType,
+        speed_multiplier: newSpeedMult,
+        delay_multiplier: newDelayMult,
+        q_value: newQ,
+        total_episodes: totalEpisodes,
+        success_count: successCount,
+        fail_count: failCount,
+        last_reward: reward,
+        last_error_pct: errorPct,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'corridor_key,hour_bucket,day_type' });
+
+    policyCache.delete(`${corridorKey}:${hourBucket}:${dayType}`);
+  }
+
+  return { errorPct, status, reward, newSpeedMult, newDelayMult, totalEpisodes };
+}
+
+/**
+ * Paginate through all evaluated RL rows in Supabase (bypassing PostgREST's
+ * 1,000-row single-query limit so metrics stay 100% authentic as history grows).
+ */
+async function fetchAllEvaluatedRows() {
+  const pageSize = 1000;
+  const rows = [];
+  let offset = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('rl_prediction_evaluations')
+      .select('id, status, reward, error_pct, hour_bucket, day_type, predicted_level, actual_level, predicted_time_min, actual_time_min, predicted_speed_kmh, actual_speed_kmh, corridor_key, evaluated_at, created_at')
+      .in('status', ['SUCCESS', 'FAIL'])
+      .order('id', { ascending: true })
+      .range(offset, offset + pageSize - 1);
+
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+
+    rows.push(...data);
+    if (data.length < pageSize) break;
+    offset += pageSize;
+  }
+
+  return rows;
+}
+
+/**
  * Get comprehensive RL metrics, success rate, and learning history
  */
 export async function getRlStatus() {
@@ -1055,42 +1079,216 @@ export async function getRlStatus() {
   }
 
   try {
-    // 1. Overall counts & distribution
-    const { data: allEvals, error: evalErr } = await supabase
-      .from('rl_prediction_evaluations')
-      .select('status, reward, error_pct, hour_bucket')
-      .in('status', ['SUCCESS', 'FAIL']);
-
-    if (evalErr) throw evalErr;
-
-    const totalEvaluated = allEvals ? allEvals.length : 0;
-    const successCount = (allEvals || []).filter(e => e.status === 'SUCCESS').length;
-    const failCount = (allEvals || []).filter(e => e.status === 'FAIL').length;
+    // 1. Overall counts, classification confusion matrix & regression metrics (all paginated rows)
+    const evalRows = await fetchAllEvaluatedRows();
+    const totalEvaluated = evalRows.length;
+    const successCount = evalRows.filter(e => e.status === 'SUCCESS').length;
+    const failCount = evalRows.filter(e => e.status === 'FAIL').length;
     const successRatePct = totalEvaluated > 0 ? Number(((successCount / totalEvaluated) * 100).toFixed(1)) : 0;
     const failureRatePct = totalEvaluated > 0 ? Number(((failCount / totalEvaluated) * 100).toFixed(1)) : 0;
 
+    let latestEvalMs = 0;
+    const cutoff24hMs = Date.now() - 24 * 60 * 60 * 1000;
+    let evaluatedLast24h = 0;
+    for (const row of evalRows) {
+      const tsStr = row.evaluated_at || row.created_at;
+      if (!tsStr) continue;
+      const ms = new Date(tsStr).getTime();
+      if (!Number.isNaN(ms)) {
+        if (ms > latestEvalMs) latestEvalMs = ms;
+        if (ms >= cutoff24hMs) evaluatedLast24h++;
+      }
+    }
+    const lastEvaluatedAt = latestEvalMs > 0 ? new Date(latestEvalMs).toISOString() : null;
+
     const avgReward = totalEvaluated > 0
-      ? Number(((allEvals.reduce((sum, e) => sum + (parseFloat(e.reward) || 0), 0)) / totalEvaluated).toFixed(2))
+      ? Number(((evalRows.reduce((sum, e) => sum + (parseFloat(e.reward) || 0), 0)) / totalEvaluated).toFixed(2))
       : 0.0;
 
     const avgErrorPct = totalEvaluated > 0
-      ? Number(((allEvals.reduce((sum, e) => sum + (parseFloat(e.error_pct) || 0), 0)) / totalEvaluated).toFixed(1))
+      ? Number(((evalRows.reduce((sum, e) => sum + (parseFloat(e.error_pct) || 0), 0)) / totalEvaluated).toFixed(1))
       : 0.0;
 
-    // Error distribution histogram
+    // Error distribution histogram + Regression + Confusion Matrix computation
     const errorDist = {
       under_5_pct: 0,
       five_to_15_pct: 0,
       fifteen_to_25_pct: 0,
       over_25_pct: 0,
     };
-    (allEvals || []).forEach(e => {
+
+    const normalizeClass = (lvl) => {
+      const s = String(lvl || '').trim().toUpperCase();
+      if (s === 'HIGH' || s === 'SEVERE' || s === 'HEAVY' || s === 'TRAFFIC_JAM') return 'High';
+      if (s === 'MEDIUM' || s === 'MODERATE' || s === 'SLOW') return 'Medium';
+      if (s === 'LOW' || s === 'NORMAL') return 'Low';
+      return null;
+    };
+
+    const CLASSES = ['Low', 'Medium', 'High'];
+    const matrix3x3 = {
+      Low: { Low: 0, Medium: 0, High: 0 },
+      Medium: { Low: 0, Medium: 0, High: 0 },
+      High: { Low: 0, Medium: 0, High: 0 },
+    };
+
+    // Binary Congestion Confusion Matrix: Positive = Congested (Medium/High), Negative = Free-Flow (Low)
+    let tp = 0;
+    let tn = 0;
+    let fp = 0;
+    let fn = 0;
+    let classifiedTotal = 0;
+
+    let absTimeErrSum = 0;
+    let sqTimeErrSum = 0;
+    let timeSampleCount = 0;
+    let absSpeedErrSum = 0;
+    let speedSampleCount = 0;
+    let underEstCount = 0;
+    let overEstCount = 0;
+    let accurateTimeCount = 0;
+
+    const periodBuckets = {
+      morning: { label: 'Morning Peak (07–10h)', total: 0, exact: 0, errSum: 0, rewardSum: 0 },
+      midday: { label: 'Midday Flow (11–15h)', total: 0, exact: 0, errSum: 0, rewardSum: 0 },
+      evening: { label: 'Evening Gridlock (16–20h)', total: 0, exact: 0, errSum: 0, rewardSum: 0 },
+      night: { label: 'Night Flow (21–06h)', total: 0, exact: 0, errSum: 0, rewardSum: 0 },
+    };
+
+    const dayTypeBuckets = {
+      weekday: { total: 0, success: 0, errSum: 0, rewardSum: 0 },
+      weekend: { total: 0, success: 0, errSum: 0, rewardSum: 0 },
+    };
+
+    evalRows.forEach(e => {
       const err = parseFloat(e.error_pct) || 0;
       if (err <= 5.0) errorDist.under_5_pct++;
       else if (err <= 15.0) errorDist.five_to_15_pct++;
       else if (err <= 25.0) errorDist.fifteen_to_25_pct++;
       else errorDist.over_25_pct++;
+
+      const predC = normalizeClass(e.predicted_level);
+      const actC = normalizeClass(e.actual_level);
+      if (predC && actC) {
+        classifiedTotal++;
+        matrix3x3[actC][predC]++;
+        const predPos = predC !== 'Low';
+        const actPos = actC !== 'Low';
+        if (predPos && actPos) tp++;
+        else if (!predPos && !actPos) tn++;
+        else if (predPos && !actPos) fp++;
+        else fn++;
+      }
+
+      const pt = parseFloat(e.predicted_time_min);
+      const at = parseFloat(e.actual_time_min);
+      if (!Number.isNaN(pt) && !Number.isNaN(at) && at > 0) {
+        const diff = pt - at;
+        absTimeErrSum += Math.abs(diff);
+        sqTimeErrSum += diff * diff;
+        timeSampleCount++;
+        if (err <= 15.0) accurateTimeCount++;
+        else if (diff < 0) underEstCount++;
+        else overEstCount++;
+      }
+
+      const ps = parseFloat(e.predicted_speed_kmh);
+      const as = parseFloat(e.actual_speed_kmh);
+      if (!Number.isNaN(ps) && !Number.isNaN(as) && as > 0) {
+        absSpeedErrSum += Math.abs(ps - as);
+        speedSampleCount++;
+      }
+
+      const hr = parseInt(e.hour_bucket, 10);
+      const pKey = (!Number.isNaN(hr) && hr >= 7 && hr <= 10) ? 'morning'
+        : (!Number.isNaN(hr) && hr >= 11 && hr <= 15) ? 'midday'
+        : (!Number.isNaN(hr) && hr >= 16 && hr <= 20) ? 'evening'
+        : 'night';
+      const pb = periodBuckets[pKey];
+      pb.total++;
+      if (e.status === 'SUCCESS') pb.exact++;
+      pb.errSum += err;
+      pb.rewardSum += (parseFloat(e.reward) || 0);
+
+      const dtKey = String(e.day_type || '').toLowerCase() === 'weekend' ? 'weekend' : 'weekday';
+      const db = dayTypeBuckets[dtKey];
+      db.total++;
+      if (e.status === 'SUCCESS') db.success++;
+      db.errSum += err;
+      db.rewardSum += (parseFloat(e.reward) || 0);
     });
+
+    const binaryTotal = Math.max(1, tp + tn + fp + fn);
+    const precisionPct = (tp + fp) > 0 ? Number(((tp / (tp + fp)) * 100).toFixed(1)) : 0;
+    const recallPct = (tp + fn) > 0 ? Number(((tp / (tp + fn)) * 100).toFixed(1)) : 0;
+    const specificityPct = (tn + fp) > 0 ? Number(((tn / (tn + fp)) * 100).toFixed(1)) : 0;
+    const binaryAccuracyPct = classifiedTotal > 0 ? Number((((tp + tn) / binaryTotal) * 100).toFixed(1)) : 0;
+    const f1Pct = (precisionPct + recallPct) > 0
+      ? Number(((2 * precisionPct * recallPct) / (precisionPct + recallPct)).toFixed(1))
+      : 0;
+    const fprPct = (fp + tn) > 0 ? Number(((fp / (fp + tn)) * 100).toFixed(1)) : 0;
+    const fnrPct = (fn + tp) > 0 ? Number(((fn / (fn + tp)) * 100).toFixed(1)) : 0;
+
+    let multiClassExact = 0;
+    const perClassMetrics = CLASSES.map(cls => {
+      const clsTp = matrix3x3[cls][cls];
+      multiClassExact += clsTp;
+      const clsFp = CLASSES.reduce((s, r) => s + (r !== cls ? matrix3x3[r][cls] : 0), 0);
+      const clsFn = CLASSES.reduce((s, c) => s + (c !== cls ? matrix3x3[cls][c] : 0), 0);
+      const clsTn = Math.max(0, classifiedTotal - clsTp - clsFp - clsFn);
+      const p = (clsTp + clsFp) > 0 ? Number(((clsTp / (clsTp + clsFp)) * 100).toFixed(1)) : 0;
+      const r = (clsTp + clsFn) > 0 ? Number(((clsTp / (clsTp + clsFn)) * 100).toFixed(1)) : 0;
+      const f1 = (p + r) > 0 ? Number(((2 * p * r) / (p + r)).toFixed(1)) : 0;
+      return {
+        label: cls,
+        tp: clsTp,
+        fp: clsFp,
+        fn: clsFn,
+        tn: clsTn,
+        support: clsTp + clsFn,
+        precision_pct: p,
+        recall_pct: r,
+        f1_pct: f1,
+      };
+    });
+
+    const multiClassAccuracyPct = classifiedTotal > 0
+      ? Number(((multiClassExact / classifiedTotal) * 100).toFixed(1))
+      : 0;
+    const macroF1Pct = Number((perClassMetrics.reduce((s, m) => s + m.f1_pct, 0) / CLASSES.length).toFixed(1));
+
+    const regressionMetrics = {
+      samples: timeSampleCount,
+      mae_min: timeSampleCount > 0 ? Number((absTimeErrSum / timeSampleCount).toFixed(2)) : 0,
+      rmse_min: timeSampleCount > 0 ? Number(Math.sqrt(sqTimeErrSum / timeSampleCount).toFixed(2)) : 0,
+      mape_pct: avgErrorPct,
+      speed_mae_kmh: speedSampleCount > 0 ? Number((absSpeedErrSum / speedSampleCount).toFixed(2)) : 0,
+      accurate_within_15pct: accurateTimeCount,
+      underestimated_count: underEstCount,
+      overestimated_count: overEstCount,
+    };
+
+    const periodBreakdown = Object.entries(periodBuckets).map(([key, pb]) => ({
+      key,
+      label: pb.label,
+      total: pb.total,
+      success_rate_pct: pb.total > 0 ? Number(((pb.exact / pb.total) * 100).toFixed(1)) : 0,
+      avg_error_pct: pb.total > 0 ? Number((pb.errSum / pb.total).toFixed(1)) : 0,
+      avg_reward: pb.total > 0 ? Number((pb.rewardSum / pb.total).toFixed(2)) : 0,
+    }));
+
+    const dayTypeBreakdown = {
+      weekday: {
+        total: dayTypeBuckets.weekday.total,
+        success_rate_pct: dayTypeBuckets.weekday.total > 0 ? Number(((dayTypeBuckets.weekday.success / dayTypeBuckets.weekday.total) * 100).toFixed(1)) : 0,
+        avg_error_pct: dayTypeBuckets.weekday.total > 0 ? Number((dayTypeBuckets.weekday.errSum / dayTypeBuckets.weekday.total).toFixed(1)) : 0,
+      },
+      weekend: {
+        total: dayTypeBuckets.weekend.total,
+        success_rate_pct: dayTypeBuckets.weekend.total > 0 ? Number(((dayTypeBuckets.weekend.success / dayTypeBuckets.weekend.total) * 100).toFixed(1)) : 0,
+        avg_error_pct: dayTypeBuckets.weekend.total > 0 ? Number((dayTypeBuckets.weekend.errSum / dayTypeBuckets.weekend.total).toFixed(1)) : 0,
+      },
+    };
 
     // 2. Pending evaluations count
     const { count: pendingCount } = await supabase
@@ -1105,12 +1303,17 @@ export async function getRlStatus() {
       .order('id', { ascending: false })
       .limit(100);
 
-    // 4. Learned policies count (top 15)
-    const { data: policies } = await supabase
-      .from('rl_policy_weights')
-      .select('*')
-      .order('total_episodes', { ascending: false })
-      .limit(15);
+    // 4. Learned policies count (top 15) + total policy states count
+    const [{ data: policies }, { count: policyStatesCount }] = await Promise.all([
+      supabase
+        .from('rl_policy_weights')
+        .select('*')
+        .order('total_episodes', { ascending: false })
+        .limit(15),
+      supabase
+        .from('rl_policy_weights')
+        .select('*', { count: 'exact', head: true }),
+    ]);
 
     return {
       active: true,
@@ -1121,11 +1324,43 @@ export async function getRlStatus() {
         success_count: successCount,
         fail_count: failCount,
         pending_count: pendingCount || 0,
+        policy_states_count: policyStatesCount || 0,
+        last_evaluated_at: lastEvaluatedAt,
+        evaluated_last_24h: evaluatedLast24h,
         success_rate_pct: successRatePct,
         failure_rate_pct: failureRatePct,
         average_reward: avgReward,
         average_error_pct: avgErrorPct,
         error_distribution: errorDist,
+        confusion_matrix: {
+          total_classified: classifiedTotal,
+          binary: {
+            positive_label: 'Congested (Medium/High)',
+            negative_label: 'Free-Flow (Low)',
+            tp,
+            tn,
+            fp,
+            fn,
+            accuracy_pct: binaryAccuracyPct,
+            precision_pct: precisionPct,
+            recall_pct: recallPct,
+            specificity_pct: specificityPct,
+            f1_pct: f1Pct,
+            fpr_pct: fprPct,
+            fnr_pct: fnrPct,
+          },
+          multiclass: {
+            classes: CLASSES,
+            matrix: matrix3x3,
+            exact_matches: multiClassExact,
+            accuracy_pct: multiClassAccuracyPct,
+            macro_f1_pct: macroF1Pct,
+            per_class: perClassMetrics,
+          },
+        },
+        regression: regressionMetrics,
+        period_breakdown: periodBreakdown,
+        day_type_breakdown: dayTypeBreakdown,
       },
       recent_episodes: (recentEvals || []).map(e => ({
         id: e.id,
@@ -1193,24 +1428,148 @@ export function startRlBackgroundWorker(intervalMs = 3 * 60 * 1000) {
  * This runs autonomously in the background — no user action required.
  */
 let osrmCollectorId = null;
-export function startOsrmContinuousCollector(intervalMs = 5 * 60 * 1000) {
+let lastLiveProbeMs = 0;
+const LIVE_PROBE_INTERVAL_MS = 15 * 60 * 1000;
+
+export function startOsrmContinuousCollector(intervalMs = 5 * 60 * 1000, forecastCorridorFn = null) {
   if (osrmCollectorId) return;
 
-  console.log(`[OSRM-Collector] Continuous road data collection started — sampling OSRM every ${intervalMs / 1000}s`);
+  console.log(`[OSRM-Collector] Continuous road data & live model verification started (poll=${intervalMs / 1000}s, liveProbe=${LIVE_PROBE_INTERVAL_MS / 60000}m)`);
+
+  const runLiveGroundTruthProbe = async (corridors) => {
+    if (!supabase || !forecastCorridorFn || !googleRoutesClient.hasKey || !corridors.length) return;
+    if (Date.now() - lastLiveProbeMs < LIVE_PROBE_INTERVAL_MS) return;
+
+    // On startup, honor the DB's latest evaluated timestamp so quick dev restarts don't double-sample
+    if (lastLiveProbeMs === 0) {
+      try {
+        const { data: latestRow } = await supabase
+          .from('rl_prediction_evaluations')
+          .select('evaluated_at')
+          .in('status', ['SUCCESS', 'FAIL'])
+          .order('id', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (latestRow?.evaluated_at) {
+          const latestMs = new Date(latestRow.evaluated_at).getTime();
+          if (!Number.isNaN(latestMs) && Date.now() - latestMs < LIVE_PROBE_INTERVAL_MS) {
+            lastLiveProbeMs = latestMs;
+            return;
+          }
+        }
+      } catch (_) {
+        // ignore check failure and proceed
+      }
+    }
+
+    const probeIdx = Math.floor(Date.now() / LIVE_PROBE_INTERVAL_MS) % corridors.length;
+    const corridor = corridors[probeIdx];
+    const parts = (corridor.route_path || '').split('->').map(p => p.trim());
+    const from = parts[0];
+    const to = parts[parts.length - 1];
+    const origCoords = NODE_COORDINATES[from];
+    const destCoords = NODE_COORDINATES[to];
+    if (!origCoords || !destCoords) return;
+
+    try {
+      // 1. Compute independent model prediction BEFORE fetching live ground truth
+      const forecast = await forecastCorridorFn({
+        corridorCode: corridor.route_code,
+        from,
+        to,
+        distKm: Number(corridor.road_length_km) || 6.5,
+        freeFlowMin: Number(corridor.free_flow_time_min) || 11.0,
+      });
+
+      // 2. Fetch real live traffic ground truth from Google Routes API v2
+      const googleData = await googleRoutesClient.computeRoutes(origCoords, destCoords, false);
+      if (!googleData || !googleData.success || !googleData.primary) {
+        return; // Only record authentic ground truth evaluations when live telemetry succeeds
+      }
+
+      lastLiveProbeMs = Date.now();
+      const actualTimeMin = Number(googleData.primary.travel_time_min.toFixed(1));
+      const freeFlow = Number(googleData.primary.free_flow_time_min.toFixed(1));
+      const distKm = Number(googleData.primary.distance_km.toFixed(1));
+      const actualSpeedKmh = Number((distKm / Math.max(actualTimeMin / 60.0, 0.01)).toFixed(1));
+      const ratio = actualTimeMin / Math.max(freeFlow, 1.0);
+      const actualLevel = ratio >= 1.6 || actualSpeedKmh < 15.0
+        ? 'High'
+        : (ratio >= 1.25 || actualSpeedKmh < 24.0 ? 'Medium' : 'Low');
+
+      const { errorPct, status, reward } = await scoreAndUpdatePolicy({
+        corridorKey: forecast.corridorKey,
+        hourBucket: forecast.hourBucket,
+        dayType: forecast.dayType,
+        predTime: forecast.predictedTimeMin,
+        predSpeed: forecast.predictedSpeedKmh,
+        predLevel: forecast.predictedLevel,
+        actualTimeMin,
+        actualSpeedKmh,
+        actualLevel,
+      });
+
+      const nowIso = new Date().toISOString();
+      const dhakaDateLabel = new Date().toLocaleDateString('en-US', {
+        timeZone: 'Asia/Dhaka',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+      const targetTimeLabel = `${dhakaDateLabel} at ${String(forecast.hourBucket).padStart(2, '0')}:00 (${forecast.dayType})`;
+
+      await supabase.from('rl_prediction_evaluations').insert({
+        from_location: from,
+        to_location: to,
+        orig_coords: origCoords,
+        dest_coords: destCoords,
+        corridor_key: forecast.corridorKey,
+        hour_bucket: forecast.hourBucket,
+        day_type: forecast.dayType,
+        weather: forecast.weather,
+        predicted_time_min: forecast.predictedTimeMin,
+        predicted_speed_kmh: forecast.predictedSpeedKmh,
+        predicted_level: forecast.predictedLevel,
+        actual_time_min: actualTimeMin,
+        actual_speed_kmh: actualSpeedKmh,
+        actual_level: actualLevel,
+        error_pct: errorPct,
+        reward,
+        status,
+        target_time_str: targetTimeLabel,
+        eval_due_time: nowIso,
+        target_datetime: nowIso,
+        evaluated_at: nowIso,
+      });
+
+      console.log(
+        `[RL-LiveProbe] ${corridor.route_code} (${from}→${to}): Pred=${forecast.predictedTimeMin}m (${forecast.predictedLevel}) vs Google=${actualTimeMin}m (${actualLevel}) · Err=${errorPct}% · ${status}`
+      );
+    } catch (probeErr) {
+      console.warn('[RL-LiveProbe] Skipped live corridor check:', probeErr.message);
+    }
+  };
 
   const runCycle = async () => {
     try {
       // Process any predictions that are now due for evaluation
       const result = await evaluatePendingPredictions({ limit: 10, forceImmediate: false });
       if (result?.evaluated > 0) {
-        console.log(`[OSRM-Collector] Evaluated ${result.evaluated} pending prediction(s) via OSRM Live Road API`);
+        console.log(`[OSRM-Collector] Evaluated ${result.evaluated} pending prediction(s) via Live Road API`);
       }
 
       // Sample a rotating subset of the 50 official corridors to keep road data fresh
       const officialList = buildOfficialRoutes ? buildOfficialRoutes() : [];
       const corridors = officialList.slice(0, 50);
-      const hourNow = new Date().getHours();
-      // Only sample during peak hours or every other cycle to avoid flooding OSRM
+
+      await runLiveGroundTruthProbe(corridors);
+
+      const dhakaHourStr = new Date().toLocaleString('en-US', {
+        timeZone: 'Asia/Dhaka',
+        hour: '2-digit',
+        hour12: false,
+      });
+      const hourNow = parseInt(dhakaHourStr, 10) || 12;
       const isPeak = (hourNow >= 7 && hourNow <= 10) || (hourNow >= 16 && hourNow <= 20);
       const sampleSize = isPeak ? 10 : 5;
       const offset = Math.floor(Date.now() / intervalMs) % Math.max(1, Math.ceil(corridors.length / sampleSize));

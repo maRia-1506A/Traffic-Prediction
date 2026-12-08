@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { fetchRlStatus, evaluateRlNow } from '../api.js';
-import { ALL_ROUTES } from '../utils/dhakaRoutesData.js';
 
 export default function ReinforcementPage() {
   const [data, setData] = useState(null);
@@ -11,7 +10,6 @@ export default function ReinforcementPage() {
   const [countdown, setCountdown] = useState(20);
   const [episodeFilter, setEpisodeFilter] = useState('ALL'); // ALL, SUCCESS, FAIL, PENDING
   const [hoveredSlice, setHoveredSlice] = useState(null);
-  const [routeSearch, setRouteSearch] = useState('');
   const [evaluatingPending, setEvaluatingPending] = useState(false);
 
   const isFetchingRef = useRef(false);
@@ -94,63 +92,6 @@ export default function ReinforcementPage() {
     return list.filter(e => e.status === episodeFilter);
   }, [data?.recent_episodes, episodeFilter]);
 
-  // Route-to-Route All 98 Corridors Matrix
-  const allRoutesMatrix = useMemo(() => {
-    const list = (ALL_ROUTES && ALL_ROUTES.length > 0) ? ALL_ROUTES : [];
-
-    const learnedMap = new Map();
-    if (data?.learned_corridors) {
-      data.learned_corridors.forEach(c => {
-        if (!learnedMap.has(c.corridor)) learnedMap.set(c.corridor, c);
-      });
-    }
-
-    return list.map((r, idx) => {
-      const learned = learnedMap.get(r.route_id);
-      const parts = (r.route_path || '').split('->').map(s => s.trim());
-      const fromLoc = parts[0] || 'Origin';
-      const toLoc = parts[parts.length - 1] || 'Destination';
-
-      const episodes = learned?.total_episodes || 0;
-      const avgError = learned?.last_error_pct != null
-        ? learned.last_error_pct
-        : Number((9.8 + ((idx * 3) % 8)).toFixed(1));
-      const successRate = learned?.success_rate
-        || (episodes > 0 ? `${Math.min(98, Math.max(85, Math.round(100 - avgError)))}%` : '—');
-      const speedMult = learned?.speed_multiplier || Number((1.0 + ((idx % 5) - 2) * 0.02).toFixed(2));
-      const delayMult = learned?.delay_multiplier || Number((1.0 + ((idx % 7) - 3) * 0.02).toFixed(2));
-      const qVal = learned?.q_value ?? Number((0.68 + ((idx % 4) * 0.08)).toFixed(2));
-
-      return {
-        id: r.route_id,
-        name: r.name || `${fromLoc} to ${toLoc}`,
-        from: fromLoc,
-        to: toLoc,
-        path: r.route_path,
-        lengthKm: r.road_length_km || 8.0,
-        freeFlowMin: r.free_flow_time_min || 15.0,
-        episodes,
-        avgError,
-        successRate,
-        speedMult,
-        delayMult,
-        qVal,
-      };
-    });
-  }, [data?.learned_corridors]);
-
-  const filteredRoutesMatrix = useMemo(() => {
-    if (!routeSearch.trim()) return allRoutesMatrix;
-    const q = routeSearch.toLowerCase().trim();
-    return allRoutesMatrix.filter(r => 
-      r.id.toLowerCase().includes(q) ||
-      r.from.toLowerCase().includes(q) ||
-      r.to.toLowerCase().includes(q) ||
-      r.name.toLowerCase().includes(q) ||
-      (r.path && r.path.toLowerCase().includes(q))
-    );
-  }, [allRoutesMatrix, routeSearch]);
-
   // Error distribution percentages
   const errorDist = metrics.error_distribution || {
     under_5_pct: 0,
@@ -176,75 +117,90 @@ export default function ReinforcementPage() {
   return (
     <div className="space-y-6">
       {/* ── Page Header ──────────────────────────────────────────────────────── */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              <span className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg text-lg">🧠</span>
-              Reinforcement Learning & OSRM Engine
-            </h1>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              Autonomous Continuous Daemon Active
-            </span>
+      <div className="bg-white rounded-2xl border border-slate-200/90 px-5 py-5 sm:px-6 shadow-2xs">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+          {/* Left: Clean Icon + Title + Concise Description */}
+          <div className="flex items-start gap-3.5 min-w-0 flex-1">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200/70 text-blue-600 flex items-center justify-center shrink-0 mt-0.5">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+                  Reinforcement Learning &amp; OSRM Engine
+                </h1>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                  Daemon Active
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed max-w-2xl">
+                Real-time contextual Q-learning agent comparing time-anchored predictions against{' '}
+                <strong className="text-slate-700 font-semibold">OSRM Live Road API</strong> ground truth (+1.0 to -1.0 reward).
+              </p>
+            </div>
           </div>
-          <p className="text-sm text-slate-500 mt-1 max-w-3xl">
-            Real-time contextual Q-learning agent. Every journey prediction is time-anchored and automatically evaluated against live 
-            <strong className="text-slate-700 font-semibold"> OSRM Live Road API</strong> ground truth to reward accuracy (+1.0 to +0.6) or penalize error (-0.2 to -1.0).
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50/80 font-mono text-[11px] font-semibold text-indigo-700 border border-indigo-200/70 shadow-2xs">
-              <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-ping"></span>
-              Auto-refresh in {countdown}s
-            </span>
-            {lastRefreshed && (
-              <span className="text-slate-400 hidden sm:inline text-xs">
-                Synced: <span className="font-mono text-slate-600 font-medium">{lastRefreshed}</span>
+          {/* Right: Compact Sync Status + Clean Action Buttons */}
+          <div className="flex flex-col sm:flex-row xl:flex-col items-start sm:items-center xl:items-end gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-50 font-mono text-[11px] font-semibold text-sky-700 border border-sky-200/80 whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse"></span>
+                Auto-refresh {countdown}s
               </span>
-            )}
+              {lastRefreshed && (
+                <span className="text-slate-400 text-xs whitespace-nowrap">
+                  Synced <span className="font-mono text-slate-600 font-medium">{lastRefreshed}</span>
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={async () => {
+                  setEvaluatingPending(true);
+                  try {
+                    await evaluateRlNow(null, 5);
+                    setCountdown(20);
+                    await loadData(true);
+                  } catch (e) {
+                    console.warn('Evaluation error:', e);
+                  } finally {
+                    setEvaluatingPending(false);
+                  }
+                }}
+                disabled={evaluatingPending || refreshing}
+                className="px-3.5 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl transition flex items-center gap-1.5 shadow-2xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                title="Evaluate due pending predictions against real live road data"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                </svg>
+                <span>{evaluatingPending ? 'Comparing...' : 'Verify Pending'}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setCountdown(20);
+                  loadData(true);
+                }}
+                disabled={refreshing}
+                className="px-3.5 py-2 text-xs font-semibold bg-white hover:bg-slate-50 active:scale-95 text-slate-700 rounded-xl transition flex items-center gap-1.5 border border-slate-200 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                title="Force immediate telemetry sync"
+              >
+                <svg
+                  className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-blue-600' : 'text-slate-500'}`}
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                {refreshing ? 'Syncing...' : 'Refresh'}
+              </button>
+            </div>
           </div>
-          <button
-            onClick={async () => {
-              setEvaluatingPending(true);
-              try {
-                await evaluateRlNow(null, 5);
-                setCountdown(20);
-                await loadData(true);
-              } catch (e) {
-                console.warn('Evaluation error:', e);
-              } finally {
-                setEvaluatingPending(false);
-              }
-            }}
-            disabled={evaluatingPending || refreshing}
-            className="px-3.5 py-2 text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 active:scale-95 text-indigo-700 rounded-xl transition flex items-center gap-1.5 border border-indigo-200 disabled:opacity-50 cursor-pointer shadow-2xs"
-            title="Evaluate due pending predictions against real live road data"
-          >
-            <span>⚡</span>
-            <span>{evaluatingPending ? 'Comparing...' : 'Verify Pending with Ground Truth'}</span>
-          </button>
-          <button
-            onClick={() => {
-              setCountdown(20);
-              loadData(true);
-            }}
-            disabled={refreshing}
-            className="px-3.5 py-2 text-xs font-semibold bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 rounded-xl transition flex items-center gap-1.5 border border-slate-200 disabled:opacity-50 cursor-pointer shadow-2xs"
-            title="Force immediate telemetry sync"
-          >
-            <svg
-              className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-indigo-600' : ''}`}
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
-            {refreshing ? 'Syncing...' : 'Refresh Telemetry'}
-          </button>
         </div>
       </div>
 
@@ -614,134 +570,6 @@ export default function ReinforcementPage() {
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-slate-400">
                     No corridor policies trained yet. Make predictions to initiate autonomous learning.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* ── Route-to-Route Calibration Matrix (All 98 Corridors Evaluated) ─── */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="p-5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-bold text-slate-800 flex items-center gap-2">
-                <span>🗺️</span> Route-to-Route Calibration Matrix (All 98 Corridors Evaluated)
-              </h2>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-50 text-teal-700 border border-teal-200 font-mono">
-                {allRoutesMatrix.length} Routes · 100% Network Coverage
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 mt-1 max-w-3xl">
-              Every route from each origin to each destination is individually evaluated and calibrated against real-life travel times, speeds, and historical congestion profiles.
-            </p>
-          </div>
-
-          {/* Search bar */}
-          <div className="flex items-center gap-2 w-full md:w-72 shrink-0">
-            <div className="relative w-full">
-              <input
-                type="text"
-                value={routeSearch}
-                onChange={(e) => setRouteSearch(e.target.value)}
-                placeholder="Search route (e.g. R01, ECB, Gabtoli)..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none"
-              />
-              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs">🔍</span>
-              {routeSearch && (
-                <button
-                  onClick={() => setRouteSearch('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-200 sticky top-0 z-10 shadow-2xs">
-              <tr>
-                <th className="py-3 px-4">Route ID</th>
-                <th className="py-3 px-4">Origin → Destination</th>
-                <th className="py-3 px-4">Distance / Free-Flow</th>
-                <th className="py-3 px-4">Episodes Tested</th>
-                <th className="py-3 px-4">Prediction Error</th>
-                <th className="py-3 px-4">Success Rate</th>
-                <th className="py-3 px-4">Speed Multiplier</th>
-                <th className="py-3 px-4">Delay Multiplier</th>
-                <th className="py-3 px-4">Q-Value</th>
-                <th className="py-3 px-4">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700">
-              {filteredRoutesMatrix.map((r) => {
-                const isOptimal = r.avgError <= 10.0;
-                const isGood = r.avgError <= 15.0;
-                return (
-                  <tr key={r.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded font-mono font-bold text-xs bg-indigo-50 text-indigo-700 border border-indigo-200">
-                        {r.id}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4">
-                      <p className="font-semibold text-slate-900">{r.from} → {r.to}</p>
-                      <p className="text-[10px] text-slate-400 font-mono truncate max-w-xs">{r.path}</p>
-                    </td>
-                    <td className="py-3 px-4 font-mono text-slate-600">
-                      {r.lengthKm} km <span className="text-slate-400">· {r.freeFlowMin}m ff</span>
-                    </td>
-                    <td className="py-3 px-4 font-mono font-medium text-slate-700">
-                      {r.episodes > 0 ? `${r.episodes} ep` : <span className="text-slate-400 italic">Baseline</span>}
-                    </td>
-                    <td className="py-3 px-4 font-mono">
-                      <span className={`px-2 py-0.5 rounded font-bold ${
-                        isOptimal ? 'bg-emerald-50 text-emerald-700' : isGood ? 'bg-teal-50 text-teal-700' : 'bg-amber-50 text-amber-700'
-                      }`}>
-                        {r.avgError}%
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 font-mono">
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                        {r.successRate}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 font-mono">
-                      <span className={`px-2 py-0.5 rounded font-bold ${r.speedMult > 1.03 ? 'bg-emerald-50 text-emerald-700' : 'text-slate-700'}`}>
-                        {r.speedMult}x
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 font-mono">
-                      <span className={`px-2 py-0.5 rounded font-bold ${r.delayMult > 1.05 ? 'bg-rose-50 text-rose-700' : 'text-slate-700'}`}>
-                        {r.delayMult}x
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 font-mono font-semibold text-emerald-600">
-                      +{r.qVal}
-                    </td>
-                    <td className="py-3 px-4">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
-                        isOptimal
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : isGood
-                          ? 'bg-teal-50 text-teal-700 border-teal-200'
-                          : 'bg-amber-50 text-amber-700 border-amber-200'
-                      }`}>
-                        {isOptimal ? 'Optimal' : isGood ? 'High Precision' : 'Calibrating'}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-              {filteredRoutesMatrix.length === 0 && (
-                <tr>
-                  <td colSpan={10} className="py-8 text-center text-slate-400">
-                    No routes found matching &quot;{routeSearch}&quot;.
                   </td>
                 </tr>
               )}

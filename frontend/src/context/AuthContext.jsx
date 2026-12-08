@@ -5,6 +5,8 @@ import {
   signInWithRedirect,
   getRedirectResult,
   signOut,
+  setPersistence,
+  browserSessionPersistence,
 } from 'firebase/auth';
 import { auth, githubProvider, firebaseConfigured } from '../firebase.js';
 import { verifyDeveloperAccess } from '../api.js';
@@ -114,6 +116,7 @@ export function AuthProvider({ children }) {
 
     setAuthError(null);
     try {
+      await setPersistence(auth, browserSessionPersistence);
       const credential = await signInWithPopup(auth, githubProvider);
       const result = await verifyCurrentUser(credential.user);
       if (!result.ok) {

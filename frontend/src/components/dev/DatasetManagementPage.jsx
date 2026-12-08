@@ -183,10 +183,10 @@ export default function DatasetManagementPage() {
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {routeAnalytics.slice(0, 25).map((r) => (
-                <tr key={r.route_code || r.route_name} className="hover:bg-slate-50">
-                  <td className="py-2.5 px-4 font-mono font-bold text-indigo-700">{r.route_code}</td>
-                  <td className="py-2.5 px-4 font-medium">{r.route_name || r.label}</td>
-                  <td className="py-2.5 px-4 font-mono">{(r.count ?? r.value ?? 0).toLocaleString()}</td>
+                <tr key={r.route_id || r.route_code || r.name} className="hover:bg-slate-50">
+                  <td className="py-2.5 px-4 font-mono font-bold text-blue-600">{r.route_code}</td>
+                  <td className="py-2.5 px-4 font-medium text-slate-800">{r.name || r.route_name || r.label || r.route_id || '—'}</td>
+                  <td className="py-2.5 px-4 font-mono">{(r.total ?? r.count ?? r.value ?? 0).toLocaleString()}</td>
                   <td className="py-2.5 px-4 font-mono">{r.avg_speed ?? r.avgSpeed ?? '—'} km/h</td>
                   <td className="py-2.5 px-4 font-mono">{r.congestion_pct ?? r.pct ?? '—'}%</td>
                 </tr>

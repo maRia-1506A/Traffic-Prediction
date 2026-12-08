@@ -1,8 +1,10 @@
 import { initializeApp, getApps } from 'firebase/app';
 import {
+  initializeAuth,
   getAuth,
   setPersistence,
-  browserLocalPersistence,
+  browserSessionPersistence,
+  browserPopupRedirectResolver,
   GithubAuthProvider,
 } from 'firebase/auth';
 
@@ -30,15 +32,22 @@ let githubProvider = null;
 
 if (firebaseConfigured) {
   app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-  auth = getAuth(app);
+  // Scope developer session strictly to the active browser session so closing Chrome/tab logs out automatically.
+  try {
+    auth = initializeAuth(app, {
+      persistence: browserSessionPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    auth = getAuth(app);
+    setPersistence(auth, browserSessionPersistence).catch((err) => {
+      console.warn('[Auth] Could not set browserSessionPersistence:', err.message);
+    });
+  }
   githubProvider = new GithubAuthProvider();
   githubProvider.addScope('read:user');
   githubProvider.addScope('user:email');
   githubProvider.setCustomParameters({ allow_signup: 'false' });
-  // Keep developer session persistent across page reloads in /internal-portal/*
-  setPersistence(auth, browserLocalPersistence).catch((err) => {
-    console.warn('[Auth] Could not set browserLocalPersistence:', err.message);
-  });
 }
 
 export { app, auth, githubProvider };

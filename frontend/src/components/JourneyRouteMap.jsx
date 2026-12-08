@@ -79,6 +79,23 @@ const makeWarningIcon = () => {
   });
 };
 
+const CONSTRUCTION_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28" style="display:block">
+  <circle cx="14" cy="14" r="12.5" fill="#FBBF24" stroke="#ffffff" stroke-width="2.2"/>
+  <circle cx="12.2" cy="8.1" r="1.65" fill="#111827"/>
+  <path d="M10.4 10.6 L14.1 11.4 L16.2 14.3 L14.8 15.3 L13.1 13.0 L11.8 15.8 L13.7 20.5 L12.0 21.1 L10.3 17.0 L8.5 21.1 L6.9 20.4 L9.1 14.9 Z" fill="#111827"/>
+  <path d="M12.9 13.3 L18.5 18.8" stroke="#111827" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M15.8 20.8 C16.7 18.7 19.6 18.4 21.4 20.8 Z" fill="#111827"/>
+</svg>`;
+
+const makeConstructionIcon = (label = 'Road Construction Zone') =>
+  L.divIcon({
+    className: '',
+    html: `<div title="${label}" style="width:28px;height:28px;cursor:pointer;filter:drop-shadow(0 2px 5px rgba(0,0,0,0.38))">${CONSTRUCTION_ICON_SVG}</div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    popupAnchor: [0, -15],
+  });
+
 const makeBypassIcon = (color = '#2563eb', label = '') =>
   L.divIcon({
     className: '',
@@ -276,7 +293,7 @@ export default function JourneyRouteMap({
       zoomDelta: 0.5,
       zoomControl: false,
       attributionControl: true,
-      preferCanvas: true,
+      preferCanvas: false,
       zoomAnimation: false,
     });
 
@@ -391,12 +408,36 @@ export default function JourneyRouteMap({
                 <div>Source: <b>Monitored Corridor Telemetry</b></div>
                 <div>Observed Level: <b>${c.raw_level}</b></div>
                 <div>Speed: <b>${c.speed_kmh} km/h</b>${c.delay_min > 0 ? ` · Delay: <b>+${c.delay_min} min</b>` : ''}</div>
+                ${c.road_construction ? `<div style="margin-top:3px;color:#b45309;font-weight:700">🚧 Active Road Construction</div>` : ''}
                 <div style="font-size:11px;color:#64748b;margin-top:3px">Updated: ${c.last_updated}</div>
               </div>
             `)
           )
           .addTo(cl);
       });
+
+      if (c.road_construction) {
+        const midCoord = c.coordinates[Math.floor(c.coordinates.length / 2)];
+        if (midCoord) {
+          L.marker(midCoord, {
+            icon: makeConstructionIcon(`Road Construction · ${c.route_id}`),
+            zIndexOffset: 720,
+          })
+            .bindPopup(
+              popupShell(`
+                <div style="font-weight:700;font-size:13px;color:#b45309;margin-bottom:4px">Road Construction Zone</div>
+                <div style="color:#475569">
+                  <div>Corridor: <b>${c.route_id}</b></div>
+                  <div>Status: <b style="color:#d97706">Active Roadwork</b></div>
+                  <div>Current Speed: <b>${c.speed_kmh} km/h</b>${c.delay_min > 0 ? ` · Delay: <b>+${c.delay_min} min</b>` : ''}</div>
+                  <div style="font-size:11px;color:#64748b;margin-top:3px">Updated: ${c.last_updated}</div>
+                </div>
+              `),
+              { maxWidth: 250 }
+            )
+            .addTo(cl);
+        }
+      }
     });
   }, [corridorsData, showCorridors]);
 
@@ -755,8 +796,34 @@ export default function JourneyRouteMap({
         .addTo(rl);
     });
 
-    // 4. Congestion Hotspot Warning Marker (with road name for High/Medium congestion)
-    if ((trafficPrediction === 'High' || trafficPrediction === 'Medium') && fullCoords.length >= 2) {
+    // 4. Road Construction Signs & Congestion Hotspot Warning Marker
+    const activeConstructionZones = Array.isArray(activeRouteObj?.construction_zones)
+      ? activeRouteObj.construction_zones
+      : [];
+
+    activeConstructionZones.forEach((zone) => {
+      if (!zone?.coords || zone.coords.length < 2) return;
+      L.marker(zone.coords, {
+        icon: makeConstructionIcon(`Road Construction · ${zone.road_name || 'Dhaka Corridor'}`),
+        zIndexOffset: 780,
+      })
+        .bindPopup(
+          popupShell(`
+            <div style="color:#b45309;font-weight:700;font-size:13px;margin-bottom:4px">
+              Road Construction Ahead
+            </div>
+            <div style="color:#475569">
+              <div>Location: <b>${zone.road_name || `${fromLocation} → ${toLocation}`}</b></div>
+              <div>Impact: <b style="color:#d97706">Lane narrowing / roadwork delay</b></div>
+              ${zone.last_updated ? `<div style="font-size:11px;color:#64748b;margin-top:3px">Telemetry: ${zone.last_updated}</div>` : ''}
+            </div>
+          `),
+          { maxWidth: 250 }
+        )
+        .addTo(rl);
+    });
+
+    if ((trafficPrediction === 'High' || trafficPrediction === 'Medium') && fullCoords.length >= 2 && activeConstructionZones.length === 0) {
       const delayStr = primaryRoute?.traffic_delay_min > 0
         ? `+${Math.round(primaryRoute.traffic_delay_min)}m`
         : '';
@@ -1169,6 +1236,16 @@ export default function JourneyRouteMap({
                 </div>
               );
             })}
+            <div className="flex items-center gap-1.5 sm:gap-2 pt-0.5">
+              <span className="w-4 h-4 rounded-full bg-amber-400 border border-white shadow-2xs shrink-0 flex items-center justify-center">
+                <svg width="11" height="11" viewBox="0 0 28 28" aria-hidden="true">
+                  <circle cx="12.2" cy="8.1" r="2" fill="#111827" />
+                  <path d="M10.4 10.6 L14.1 11.4 L16.2 14.3 L14.8 15.3 L13.1 13.0 L11.8 15.8 L13.7 20.5 L12.0 21.1 L10.3 17.0 L8.5 21.1 L6.9 20.4 L9.1 14.9 Z" fill="#111827" />
+                  <path d="M15.8 20.8 C16.7 18.7 19.6 18.4 21.4 20.8 Z" fill="#111827" />
+                </svg>
+              </span>
+              <span className="text-[10px] sm:text-[11px] font-medium text-slate-700">Construction</span>
+            </div>
           </div>
         </div>
       </div>

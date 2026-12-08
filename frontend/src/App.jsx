@@ -41,7 +41,7 @@ export default function App() {
             </Route>
 
             {/* ── 2. Private Developer Portal (Hidden Route + Firebase Auth + Server Verify) ── */}
-            <Route path="/internal-portal">
+            <Route path="/developer-portal">
               <Route index element={<DeveloperLoginPage />} />
               <Route
                 element={
@@ -50,13 +50,13 @@ export default function App() {
                   </ProtectedDeveloperRoute>
                 }
               >
-                <Route path="dashboard" element={<Navigate to="/internal-portal/insights" replace />} />
+                <Route path="dashboard" element={<Navigate to="/developer-portal/insights" replace />} />
                 <Route path="insights" element={<TrafficInsights />} />
                 <Route path="rl-engine" element={<ReinforcementPage />} />
                 <Route path="evaluation" element={<ModelEvaluationPage />} />
                 <Route path="datasets" element={<DatasetManagementPage />} />
                 <Route path="logs" element={<PredictionLogsPage />} />
-                <Route path="*" element={<Navigate to="/internal-portal/insights" replace />} />
+                <Route path="*" element={<Navigate to="/developer-portal/insights" replace />} />
               </Route>
             </Route>
 
