@@ -11,6 +11,7 @@ import {
   getTrafficInsightsSummary,
   getRouteAnalyticsSummary,
   getTrafficHistorySlice,
+  getCsvTablePage,
   evaluateAlternativeRoutes,
   simulatePrediction,
   predictJourneyService,
@@ -242,19 +243,43 @@ app.get('/api/insights', requireDeveloperAuth, (req, res) => {
 app.get('/api/archives', requireDeveloperAuth, (req, res) => {
   try {
     const dataDir = path.resolve(__dirname, '../data');
-    const files = fs.readdirSync(dataDir).filter(f => f.endsWith('.csv'));
-    const archives = files.map(filename => {
-      const filePath = path.join(dataDir, filename);
-      const stat = fs.statSync(filePath);
-      return {
-        filename,
-        size_mb: Number((stat.size / (1024 * 1024)).toFixed(2)),
-        modified: stat.mtime
-      };
-    });
+    const archives = [];
+    const scanCsvDir = (dirPath, prefix = '') => {
+      for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+        const fullPath = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) {
+          scanCsvDir(fullPath, prefix ? `${prefix}/${entry.name}` : entry.name);
+        } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.csv')) {
+          const stat = fs.statSync(fullPath);
+          const relName = prefix ? `${prefix}/${entry.name}` : entry.name;
+          archives.push({
+            filename: relName,
+            size_mb: Number((stat.size / (1024 * 1024)).toFixed(2)),
+            modified: stat.mtime,
+          });
+        }
+      }
+    };
+    scanCsvDir(dataDir);
+    archives.sort((a, b) => a.filename.localeCompare(b.filename));
     res.json({ success: true, count: archives.length, archives });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 5.0b Stream Any CSV Dataset 100 Rows at a Time for Table Explorer (Developer Protected)
+app.get('/api/dev/csv-preview', requireDeveloperAuth, (req, res) => {
+  try {
+    const filename = String(req.query.file || 'traffic_data.csv');
+    const page = parseInt(req.query.page, 10) || 1;
+    const limit = parseInt(req.query.limit, 10) || 100;
+    const search = String(req.query.search || '');
+    const result = getCsvTablePage({ filename, page, limit, search });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    const status = err.message === 'CSV dataset file not found.' ? 404 : 500;
+    res.status(status).json({ success: false, error: err.message });
   }
 });
 

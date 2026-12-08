@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Target,
   RefreshCw,
@@ -10,25 +10,56 @@ import {
 } from 'lucide-react';
 import { fetchModelEvaluation } from '../../api.js';
 
+let cachedModelEvaluation = null;
+
 export default function ModelEvaluationPage() {
-  const [evalData, setEvalData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [evalData, setEvalData] = useState(() => cachedModelEvaluation);
+  const [loading, setLoading] = useState(() => !cachedModelEvaluation);
   const [refreshing, setRefreshing] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState(null);
   const [matrixMode, setMatrixMode] = useState('binary'); // 'binary' | 'multiclass'
+  const evalDataRef = useRef(cachedModelEvaluation);
+  const retryTimerRef = useRef(null);
 
   const loadEvaluation = useCallback(async (silent = false) => {
-    if (silent) {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+
+    const hasExisting = Boolean(evalDataRef.current);
+    if (silent || hasExisting) {
       setRefreshing(true);
     } else {
       setLoading(true);
     }
     setError(null);
+
     try {
       const data = await fetchModelEvaluation();
+      cachedModelEvaluation = data;
+      evalDataRef.current = data;
       setEvalData(data);
+      setReconnecting(false);
     } catch (err) {
-      setError(err.message || 'Failed to load model evaluation telemetry.');
+      const isAuthErr = err?.status === 401 || err?.status === 403;
+      if (isAuthErr || !hasExisting) {
+        if (!isAuthErr) {
+          setReconnecting(true);
+          retryTimerRef.current = setTimeout(() => {
+            loadEvaluation(true);
+          }, 6000);
+        } else {
+          setError(err.message || 'Authorization error.');
+        }
+      } else {
+        // Keep displaying cached/loaded evaluation metrics smoothly during transient network hiccups
+        setReconnecting(true);
+        retryTimerRef.current = setTimeout(() => {
+          loadEvaluation(true);
+        }, 12000);
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -36,7 +67,7 @@ export default function ModelEvaluationPage() {
   }, []);
 
   useEffect(() => {
-    loadEvaluation(false);
+    loadEvaluation(Boolean(cachedModelEvaluation));
     const intervalId = setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadEvaluation(true);
@@ -50,6 +81,7 @@ export default function ModelEvaluationPage() {
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       clearInterval(intervalId);
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [loadEvaluation]);
@@ -58,7 +90,21 @@ export default function ModelEvaluationPage() {
     return (
       <div className="flex flex-col items-center justify-center py-20 gap-3">
         <div className="w-10 h-10 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin" />
-        <p className="text-sm text-slate-600 font-medium">Loading Model Evaluation Metrics...</p>
+        <p className="text-sm text-slate-600 font-medium">
+          {reconnecting ? 'Waking backend & fetching model evaluation metrics...' : 'Loading Model Evaluation Metrics...'}
+        </p>
+      </div>
+    );
+  }
+
+  if (!evalData && reconnecting) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200/90 p-10 text-center space-y-3 shadow-2xs">
+        <div className="w-8 h-8 border-2 border-amber-200 border-t-amber-600 rounded-full animate-spin mx-auto" />
+        <p className="text-sm font-semibold text-slate-800">Connecting to Evaluation Service...</p>
+        <p className="text-xs text-slate-500">
+          The backend container is waking up or syncing telemetry. Retrying automatically.
+        </p>
       </div>
     );
   }
@@ -124,10 +170,17 @@ export default function ModelEvaluationPage() {
               <h1 className="text-xl font-bold text-slate-900 tracking-tight">
                 Model Evaluation &amp; Diagnostic Matrix
               </h1>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Live · Auto-sync 60s
-              </span>
+              {reconnecting ? (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-full">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  Syncing · Retrying
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  Live · Auto-sync 60s
+                </span>
+              )}
             </div>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">
               Confusion matrix (TP, TN, FP, FN), classification scores, regression error metrics, and RL policy calibration.

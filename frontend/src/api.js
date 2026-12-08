@@ -27,17 +27,26 @@ export async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIME
   }
 }
 
-export async function getDeveloperToken(explicitToken = null) {
+export async function getDeveloperToken(explicitToken = null, forceRefresh = false) {
   if (explicitToken) return explicitToken;
   if (auth?.currentUser) {
-    return await auth.currentUser.getIdToken();
+    return await auth.currentUser.getIdToken(forceRefresh);
   }
   return null;
 }
 
+async function wakeBackendBestEffort() {
+  try {
+    await fetchWithTimeout(`${API_BASE}/health`, { method: 'GET', cache: 'no-store' }, 8000);
+  } catch {
+    // best-effort wake-up for Render cold-start or transient reset
+  }
+}
+
 /**
  * Authorized fetch helper for Developer Portal endpoints.
- * Attaches Firebase ID Token Bearer header and fails closed on 401/403 (never masks auth failures).
+ * Attaches Firebase ID Token Bearer header, automatically wakes/retries on Render
+ * cold-starts or transient network glitches (up to 3 attempts), and fails closed on 401/403.
  */
 export async function fetchAuthorizedJson(
   url,
@@ -45,12 +54,13 @@ export async function fetchAuthorizedJson(
   timeoutMs = FETCH_TIMEOUT_MS,
   explicitToken = null
 ) {
-  const token = await getDeveloperToken(explicitToken);
+  let token = await getDeveloperToken(explicitToken, false);
   if (!token) {
     throw new Error('Authentication required. Please sign in to the Developer Portal.');
   }
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const maxAttempts = 3;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       const res = await fetchWithTimeout(
         url,
@@ -65,6 +75,18 @@ export async function fetchAuthorizedJson(
       );
 
       if (res.status === 401 || res.status === 403) {
+        // Retry once with a force-refreshed Firebase token in case a session token just rotated
+        if (attempt === 0 && !explicitToken && auth?.currentUser) {
+          try {
+            const refreshed = await getDeveloperToken(null, true);
+            if (refreshed && refreshed !== token) {
+              token = refreshed;
+              continue;
+            }
+          } catch {
+            // fall through to throwing auth error
+          }
+        }
         let msg = res.status === 401 ? 'Unauthorized' : 'Forbidden: Developer access required';
         try {
           const errBody = await res.json();
@@ -81,21 +103,41 @@ export async function fetchAuthorizedJson(
         return await res.json();
       }
 
-      if (attempt === 0 && (res.status === 502 || res.status === 503 || res.status === 504)) {
-        await new Promise((r) => setTimeout(r, 3000));
+      if (attempt < maxAttempts - 1 && (res.status === 502 || res.status === 503 || res.status === 504)) {
+        await wakeBackendBestEffort();
+        await new Promise((r) => setTimeout(r, (attempt + 1) * 1500));
         continue;
       }
 
       const text = await res.text().catch(() => '');
-      throw new Error(text || `Request failed (${res.status})`);
+      const httpErr = new Error(text || `Request failed (${res.status})`);
+      httpErr.status = res.status;
+      throw httpErr;
     } catch (err) {
       if (err?.status === 401 || err?.status === 403) {
         throw err;
       }
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 3000));
+      if (attempt < maxAttempts - 1) {
+        await wakeBackendBestEffort();
+        await new Promise((r) => setTimeout(r, (attempt + 1) * 1500));
+        if (!explicitToken && auth?.currentUser) {
+          try {
+            token = (await getDeveloperToken(null, false)) || token;
+          } catch {
+            // keep existing token
+          }
+        }
       } else {
-        throw err;
+        const rawMsg = String(err?.message || '');
+        const isTransient = !err?.status && (/failed to fetch|networkerror|load failed|abort/i.test(rawMsg) || err?.name === 'AbortError');
+        const friendly = new Error(
+          isTransient
+            ? 'Server connection temporarily interrupted or waking up. Retrying automatically.'
+            : rawMsg || 'Request failed'
+        );
+        friendly.isNetworkError = isTransient;
+        friendly.status = err?.status;
+        throw friendly;
       }
     }
   }
@@ -529,6 +571,15 @@ export async function trainRlRealLife(episodes = 1000) {
 // ── Protected Developer Portal Data Endpoints ────────────────────────────────
 export async function fetchArchives() {
   return await fetchAuthorizedJson(`${API_BASE}/archives`);
+}
+
+export async function fetchCsvTablePage({ file, page = 1, limit = 100, search = '' } = {}) {
+  const qs = new URLSearchParams();
+  if (file) qs.set('file', file);
+  qs.set('page', String(page));
+  qs.set('limit', String(limit));
+  if (search && search.trim()) qs.set('search', search.trim());
+  return await fetchAuthorizedJson(`${API_BASE}/dev/csv-preview?${qs.toString()}`);
 }
 
 export async function fetchRouteAnalytics() {

@@ -2,25 +2,33 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { ScrollText, RefreshCw } from 'lucide-react';
 import { fetchPredictionLogs } from '../../api.js';
 
+let cachedPredictionLogs = null;
+
 export default function PredictionLogsPage() {
-  const [logs, setLogs] = useState({ journeyLogs: [], evaluationLogs: [], databaseConnected: false });
+  const [logs, setLogs] = useState(
+    () => cachedPredictionLogs || { journeyLogs: [], evaluationLogs: [], databaseConnected: false }
+  );
   const [activeTab, setActiveTab] = useState('evaluations'); // 'evaluations' | 'journeys'
   const [statusFilter, setStatusFilter] = useState('ALL');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !cachedPredictionLogs);
   const [error, setError] = useState(null);
 
   const loadLogs = useCallback(async () => {
-    setLoading(true);
+    if (!cachedPredictionLogs) setLoading(true);
     setError(null);
     try {
       const res = await fetchPredictionLogs(100);
-      setLogs({
+      const nextLogs = {
         journeyLogs: res?.journeyLogs || [],
         evaluationLogs: res?.evaluationLogs || [],
         databaseConnected: Boolean(res?.databaseConnected),
-      });
+      };
+      cachedPredictionLogs = nextLogs;
+      setLogs(nextLogs);
     } catch (err) {
-      setError(err.message || 'Failed to load prediction logs.');
+      if (!cachedPredictionLogs) {
+        setError(err.message || 'Failed to load prediction logs.');
+      }
     } finally {
       setLoading(false);
     }

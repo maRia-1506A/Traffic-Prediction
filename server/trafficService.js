@@ -830,6 +830,270 @@ export function getTrafficHistorySlice({ archiveFile = null, fromDate = null, to
   };
 }
 
+const csvTableIndexCache = new Map();
+const CSV_CHECKPOINT_STEP = 500;
+
+function parseStrictCsvLine(rawLine) {
+  const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+  if (line.indexOf('"') === -1) {
+    return line.split(',');
+  }
+  const values = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      values.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  values.push(current);
+  return values;
+}
+
+function getOrBuildCsvIndex(resolvedPath) {
+  const stat = fs.statSync(resolvedPath);
+  const existing = csvTableIndexCache.get(resolvedPath);
+  if (existing && existing.mtimeMs === stat.mtimeMs && existing.size === stat.size) {
+    return existing;
+  }
+
+  const fd = fs.openSync(resolvedPath, 'r');
+  const CHUNK_SIZE = 128 * 1024;
+  const buf = Buffer.allocUnsafe(CHUNK_SIZE);
+  let headers = null;
+  const checkpoints = [];
+  let totalRows = 0;
+  let lineStartByte = 0;
+  let hasNonWsOnLine = false;
+  let firstLineHeaderBytes = [];
+  let filePos = 0;
+
+  try {
+    let bytesRead;
+    while ((bytesRead = fs.readSync(fd, buf, 0, CHUNK_SIZE, filePos)) > 0) {
+      for (let i = 0; i < bytesRead; i++) {
+        const b = buf[i];
+        if (headers === null) {
+          if (b === 0x0A) {
+            const headerStr = Buffer.from(firstLineHeaderBytes).toString('utf8');
+            headers = parseStrictCsvLine(headerStr).map((h) => h.trim());
+            lineStartByte = filePos + i + 1;
+            hasNonWsOnLine = false;
+          } else if (b !== 0x0D) {
+            firstLineHeaderBytes.push(b);
+          }
+          continue;
+        }
+
+        if (b === 0x0A) {
+          if (hasNonWsOnLine) {
+            if (totalRows % CSV_CHECKPOINT_STEP === 0) {
+              checkpoints.push(lineStartByte);
+            }
+            totalRows++;
+          }
+          lineStartByte = filePos + i + 1;
+          hasNonWsOnLine = false;
+        } else if (b !== 0x0D && b !== 0x20 && b !== 0x09) {
+          hasNonWsOnLine = true;
+        }
+      }
+      filePos += bytesRead;
+    }
+
+    if (headers !== null && hasNonWsOnLine) {
+      if (totalRows % CSV_CHECKPOINT_STEP === 0) {
+        checkpoints.push(lineStartByte);
+      }
+      totalRows++;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  const entry = {
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+    headers: headers || [],
+    checkpoints,
+    totalRows,
+  };
+  csvTableIndexCache.set(resolvedPath, entry);
+  return entry;
+}
+
+/**
+ * Stream any CSV file inside data/ in paginated 100-row table slices with
+ * O(1)-seek checkpoint caching so even 212k-row files page smoothly.
+ */
+export function getCsvTablePage({ filename = 'traffic_data.csv', page = 1, limit = 100, search = '' } = {}) {
+  const cleanRel = String(filename || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const resolved = path.resolve(SERVER_DATA_DIR, cleanRel);
+  if (!resolved.startsWith(SERVER_DATA_DIR + path.sep) || !resolved.toLowerCase().endsWith('.csv') || !fs.existsSync(resolved)) {
+    throw new Error('CSV dataset file not found.');
+  }
+
+  const idx = getOrBuildCsvIndex(resolved);
+  const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 100));
+  const searchLower = String(search || '').trim().toLowerCase();
+
+  if (idx.totalRows === 0 || idx.checkpoints.length === 0) {
+    return {
+      filename: cleanRel,
+      headers: idx.headers,
+      rows: [],
+      page: 1,
+      limit: safeLimit,
+      totalRows: 0,
+      totalPages: 0,
+      sizeBytes: idx.size,
+    };
+  }
+
+  if (!searchLower) {
+    const totalPages = Math.max(1, Math.ceil(idx.totalRows / safeLimit));
+    const safePage = Math.min(Math.max(1, parseInt(page, 10) || 1), totalPages);
+    const startRow = (safePage - 1) * safeLimit;
+    const checkpointIdx = Math.min(idx.checkpoints.length - 1, Math.floor(startRow / CSV_CHECKPOINT_STEP));
+    const seekByte = idx.checkpoints[checkpointIdx];
+    const skipRows = startRow - checkpointIdx * CSV_CHECKPOINT_STEP;
+
+    const fd = fs.openSync(resolved, 'r');
+    const CHUNK_SIZE = 128 * 1024;
+    const buf = Buffer.allocUnsafe(CHUNK_SIZE);
+    const decoder = new StringDecoder('utf8');
+    let leftover = '';
+    let readOffset = seekByte;
+    let skipped = 0;
+    const rows = [];
+
+    const handleLine = (rawLine) => {
+      if (rows.length >= safeLimit) return true;
+      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+      if (!line || !line.trim()) return false;
+      if (skipped < skipRows) {
+        skipped++;
+        return false;
+      }
+      rows.push({
+        rowNumber: startRow + rows.length + 1,
+        cells: parseStrictCsvLine(line),
+      });
+      return rows.length >= safeLimit;
+    };
+
+    try {
+      let done = false;
+      let bytesRead;
+      while (!done && (bytesRead = fs.readSync(fd, buf, 0, CHUNK_SIZE, readOffset)) > 0) {
+        readOffset += bytesRead;
+        const text = leftover + decoder.write(buf.subarray(0, bytesRead));
+        let pos = 0;
+        let nlIdx;
+        while ((nlIdx = text.indexOf('\n', pos)) !== -1) {
+          if (handleLine(text.slice(pos, nlIdx))) {
+            done = true;
+            break;
+          }
+          pos = nlIdx + 1;
+        }
+        leftover = pos < text.length ? text.slice(pos) : '';
+      }
+      if (!done) {
+        const tail = leftover + decoder.end();
+        if (tail && tail.trim()) {
+          handleLine(tail);
+        }
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+
+    return {
+      filename: cleanRel,
+      headers: idx.headers,
+      rows,
+      page: safePage,
+      limit: safeLimit,
+      totalRows: idx.totalRows,
+      totalPages,
+      sizeBytes: idx.size,
+    };
+  }
+
+  // Filtered search scan from row 0 checkpoint
+  const requestedPage = Math.max(1, parseInt(page, 10) || 1);
+  const startMatch = (requestedPage - 1) * safeLimit;
+  const endMatch = startMatch + safeLimit;
+  const rows = [];
+  let matchedCount = 0;
+  let rawRowNumber = 0;
+
+  const fd = fs.openSync(resolved, 'r');
+  const CHUNK_SIZE = 128 * 1024;
+  const buf = Buffer.allocUnsafe(CHUNK_SIZE);
+  const decoder = new StringDecoder('utf8');
+  let leftover = '';
+  let readOffset = idx.checkpoints[0];
+
+  const handleFilteredLine = (rawLine) => {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (!line || !line.trim()) return;
+    rawRowNumber++;
+    if (!line.toLowerCase().includes(searchLower)) return;
+    const cells = parseStrictCsvLine(line);
+    if (!cells.some((cell) => cell.toLowerCase().includes(searchLower))) return;
+    if (matchedCount >= startMatch && matchedCount < endMatch) {
+      rows.push({ rowNumber: rawRowNumber, cells });
+    }
+    matchedCount++;
+  };
+
+  try {
+    let bytesRead;
+    while ((bytesRead = fs.readSync(fd, buf, 0, CHUNK_SIZE, readOffset)) > 0) {
+      readOffset += bytesRead;
+      const text = leftover + decoder.write(buf.subarray(0, bytesRead));
+      let pos = 0;
+      let nlIdx;
+      while ((nlIdx = text.indexOf('\n', pos)) !== -1) {
+        handleFilteredLine(text.slice(pos, nlIdx));
+        pos = nlIdx + 1;
+      }
+      leftover = pos < text.length ? text.slice(pos) : '';
+    }
+    const tail = leftover + decoder.end();
+    if (tail && tail.trim()) {
+      handleFilteredLine(tail);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  const totalPages = matchedCount > 0 ? Math.ceil(matchedCount / safeLimit) : 0;
+  return {
+    filename: cleanRel,
+    headers: idx.headers,
+    rows,
+    page: totalPages > 0 ? Math.min(requestedPage, totalPages) : 1,
+    limit: safeLimit,
+    totalRows: matchedCount,
+    totalPages,
+    sizeBytes: idx.size,
+  };
+}
+
 // Reservoir training sample for RL Engine without allocating 212k objects
 export function getRlTrainingSample() {
   const index = getTrafficDataIndex();
